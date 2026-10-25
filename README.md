@@ -46,6 +46,11 @@ and Ghost Launcher for your user only (`~/.local`; no root, nothing outside your
   prints the exact packages to install and the four commands that build raylib once.
 - **Update:** `./install.sh --update` (the launcher tells you when there is one).
 - **Remove:** `./install.sh --uninstall`. Your saves, scores and settings are kept.
+- **Stopped opening after a system update?** If running `ghost-launcher` in a terminal says
+  `error while loading shared libraries: libraylib.so.600` (or another number), your
+  distro updated raylib (for example 6.0 to 6.2) and the installed programs still point
+  at the old library. Run `./install.sh` again to rebuild against the new one. Your saves,
+  scores and settings are kept.
 
 Prefer to read a script before running it? It is short: [`install.sh`](install.sh).
 Releases are listed on the [releases page](https://github.com/TheRealGhost007/ghost-arcade/releases);
