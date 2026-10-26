@@ -29,16 +29,19 @@ NetUiStep NetUi_Update(Settings *s);
 void NetUi_Draw(void);
 
 /* While an online game runs: this machine's players' input in, ticks out.
- * onTick is called once for every tick that is new (not for ticks re-run
- * after a correction), for sounds and effects. False when the game is over
- * or the connection is gone (NetUi_Draw then says why). */
-bool NetUi_StepGame(const PadInput local[MAX_PLAYERS], float dt, void (*onTick)(const Game *g, void *ctx), void *ctx);
+ * onTick is called once for every tick that is new, for sounds and effects;
+ * onLate (may be NULL) gets what a tick re-run after a correction turned up
+ * that its first run didn't show (Session_OnLate). False when the game is
+ * over or the connection is gone (NetUi_Draw then says why). */
+bool NetUi_StepGame(const PadInput local[MAX_PLAYERS], float dt, void (*onTick)(const Game *g, void *ctx),
+                    void (*onLate)(const Game *g, void *ctx), void *ctx);
 const Game *NetUi_Game(void);
 int NetUi_PingMs(void);
 bool NetUi_Waiting(void);
 /* Which game slot this machine's n-th joined player plays as. */
 int NetUi_SlotFor(int localIndex);
-int NetUi_Rivals(void); /* the rival team index the host picked */
+int NetUi_Rivals(void);
+int NetUi_Speed(void);          /* the pace this game is played at, percent */ /* the rival team index the host picked */
 /* The device this machine's player picked Host or Join with. */
 int NetUi_LocalDevice(void);
 /* Every tick on screen used the other machine's real presses (or it left

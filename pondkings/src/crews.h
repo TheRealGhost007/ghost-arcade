@@ -32,8 +32,11 @@ AiLean Crews_LeanFrom(const PlayStyle *ps);
 /* A few words for the screen: "Shoots on sight, hits hard, aims high". */
 void Crews_Describe(const AiLean *lean, char *out, size_t size);
 
-/* A crew as text for the server ("1;Zippy,0,0;Sam,1,0;Tank,2,0;10,-5,3,1")
- * and back. Decoding checks and clamps every field. */
+/* A crew as text for the server and back: "1;" then the five kids as
+ * name,build,move, then shoot,pass,check,side
+ * ("1;Zippy,0,0;Sam,1,0;Tank,2,0;Scoot,0,0;Boomer,2,0;10,-5,3,1"): at most
+ * 119 characters, well inside CREW_TEXT_MAX. Decoding checks and clamps
+ * every field. */
 bool Crews_Encode(const CrewCard *c, char *out, size_t size);
 bool Crews_Decode(const char *name, const char *text, CrewCard *out);
 /* A crew's name made safe: printable, no separators, at most 23 characters. */

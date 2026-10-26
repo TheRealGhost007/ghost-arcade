@@ -34,7 +34,15 @@ void Input_SetKeys(int half, const int keys[KA_COUNT]) {
     for (int a = 0; a < KA_COUNT; a++) sKeys[half ? 1 : 0][a] = (keys[a] > 0 && !Input_KeyReserved(keys[a])) ? keys[a] : kDefaults[half ? 1 : 0][a];
 }
 const int *Input_Keys(int half) { return sKeys[half ? 1 : 0]; }
-bool Input_KeyReserved(int key) { return key == KEY_ESCAPE || key == KEY_ENTER || key == KEY_KP_ENTER || key == KEY_F11 || key <= 0; }
+bool Input_KeyReserved(int key) {
+    return key == KEY_ESCAPE || key == KEY_ENTER || key == KEY_KP_ENTER || key == KEY_F11 || key == KEY_BACKSPACE || key <= 0; /* the menus' own keys */
+}
+
+/* Enter, but not the Alt+Enter that switches fullscreen (winscale.c). */
+bool Input_EnterHit(void) {
+    if (IsKeyDown(KEY_LEFT_ALT) || IsKeyDown(KEY_RIGHT_ALT)) return false;
+    return IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER);
+}
 
 const char *Input_KeyLabel(int key) {
     static char ring[4][24]; /* a few at once, so one sentence can name two keys */
@@ -163,17 +171,17 @@ MenuPress Input_Menu(int dev) {
     memset(&m, 0, sizeof(m));
     if (dev == DEV_KEYS_LEFT) {
         m.up = KeyHit(KEY_W); m.down = KeyHit(KEY_S); m.left = KeyHit(KEY_A); m.right = KeyHit(KEY_D);
-        m.confirm = IsKeyPressed(KEY_SPACE) || IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER);
+        m.confirm = IsKeyPressed(KEY_SPACE) || Input_EnterHit();
         m.back = IsKeyPressed(KEY_ESCAPE) || IsKeyPressed(KEY_BACKSPACE);
-        m.start = IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER);
+        m.start = Input_EnterHit();
         m.join = IsKeyPressed(sKeys[0][KA_SHOOT]);
         return m;
     }
     if (dev == DEV_KEYS_RIGHT) {
         m.up = KeyHit(KEY_UP); m.down = KeyHit(KEY_DOWN); m.left = KeyHit(KEY_LEFT); m.right = KeyHit(KEY_RIGHT);
-        m.confirm = IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER) || IsKeyPressed(KEY_SLASH);
+        m.confirm = Input_EnterHit() || IsKeyPressed(KEY_SLASH);
         m.back = IsKeyPressed(KEY_ESCAPE) || IsKeyPressed(KEY_BACKSPACE);
-        m.start = IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER);
+        m.start = Input_EnterHit();
         m.join = IsKeyPressed(sKeys[1][KA_SHOOT]);
         return m;
     }
@@ -218,6 +226,15 @@ const char *Input_DeviceName(int dev) {
         case DEV_PAD3: return "Pad 4";
         default: return "?";
     }
+}
+
+const char *Input_AloneExtras(int btn) {
+    static const int kExtra[3][2] = {{KEY_Z, KEY_J}, {KEY_X, KEY_K}, {KEY_C, KEY_L}};
+    static char out[3][24];
+    int i = btn == BTN_SHOOT ? 0 : btn == BTN_PASS ? 1 : 2;
+    bool a = Extra(kExtra[i][0]), b = Extra(kExtra[i][1]);
+    snprintf(out[i], sizeof(out[i]), "%s%s%s", a ? Input_KeyLabel(kExtra[i][0]) : "", a && b ? " or " : "", b ? Input_KeyLabel(kExtra[i][1]) : "");
+    return out[i][0] ? out[i] : "-";
 }
 
 const char *Input_ButtonName(int dev, int btn, bool alone) {

@@ -40,12 +40,14 @@
 #define HOST_RELAY_AFTER 5000
 #define GUEST_RELAY_AFTER 3000
 #define GUEST_GIVE_UP 25000
+#define HOST_GIVE_UP 30000     /* the host also waits out a relay that is slow to connect */
 #define START_GIVE_UP 15000
 #define SETUP_EVERY 200
 #define SILENCE_LIMIT 8000
 #define PING_EVERY 1000
 #define DIRECT_RESEND 50
 #define RELAY_SEND_EVERY 50
+#define DIRECT_SILENCE 1000    /* a proven direct path this quiet: the relay too, till it's back */
 
 typedef enum { NU_CLOSED, NU_NOTICE, NU_MENU, NU_HOST_SETUP, NU_JOIN_CODE, NU_CONNECT, NU_ERROR, NU_CREWS, NU_CREW_CODE, NU_IN_GAME } NuScreen;
 typedef enum { ST_NONE, ST_ADDRESSES, ST_OPENING, ST_WAITING, ST_JOINING, ST_PUNCHING, ST_STARTING } Stage;
@@ -77,12 +79,15 @@ static struct {
     int stunCount, stunTries;
     bool stunLooked, havePub;
     uint8_t stunTx[STUN_TXID];
-    uint32_t stunSentAt, lastKeep;
+    uint32_t stunSentAt, stunFirstAt, lastKeep;
     char secret[72], relayKey[40], code[8];
     NetAddr peerPub, peerLan, peer;
+    NetAddr peerSeen;        /* where the other machine's HELLOs come from (a strict router's own choice of port) */
     bool directOk, relayStarted;
     uint32_t token;
     uint32_t lastHello, lastSetup, lastPoll, lastHeard, lastPing, lastSent;
+    uint32_t lastDirect;     /* the last packet that came straight from the other machine */
+    uint8_t otherVersion;    /* the other machine speaks another version of the packets (its number) */
     WireSetup setup;
     bool haveSetup, startPlay, closeRoom;
 
@@ -111,6 +116,7 @@ static struct {
     CrewCard friends[CREWS_MAX_FRIENDS];
     char friendStyle[CREWS_MAX_FRIENDS][96];
     int friendCount, removing;
+    int crewItems;           /* the buttons above the crews last frame (0: not drawn yet) */
     char crewStatus[96];
     bool crewBusy, crewError;
     bool haveJourneyCrew;
@@ -140,7 +146,12 @@ static bool Limited(const LobbyReply *r) {
 
 /* ------------------------------------------------------------ bad news */
 
+static void SendBye(uint8_t reason);
+
 static void TearDown(void) {
+    /* walking away while connecting: tell the other machine, so it stops
+     * waiting (in a game, NetUi_Leave has said it already) */
+    if (N.token != 0 && N.fd >= 0 && (N.stage == ST_WAITING || N.stage == ST_PUNCHING || N.stage == ST_STARTING)) SendBye(BYE_LEFT);
     Cancel();
     if (N.closeRoom) {
         char a[64], b[96], body[240];
@@ -156,7 +167,8 @@ static void TearDown(void) {
     N.fd = -1;
     N.stage = ST_NONE;
     N.haveSetup = N.directOk = N.havePub = N.stunLooked = false;
-    N.peer = N.peerPub = N.peerLan = (NetAddr){0, 0};
+    N.peer = N.peerPub = N.peerLan = N.peerSeen = (NetAddr){0, 0};
+    N.otherVersion = 0;
     N.playing = false;
 }
 
@@ -194,7 +206,17 @@ static void SendDirectAll(const uint8_t *buf, int n) {
     }
     if (Net_AddrUsable(N.peerPub)) Net_Send(N.fd, N.peerPub, buf, n);
     if (Net_AddrUsable(N.peerLan) && !Net_AddrEqual(N.peerLan, N.peerPub)) Net_Send(N.fd, N.peerLan, buf, n);
+    /* a strict router gives each destination its own port, so the address
+     * the server passed on can be dead while the one its packets come from
+     * works */
+    if (Net_AddrUsable(N.peerSeen) && !Net_AddrEqual(N.peerSeen, N.peerPub) && !Net_AddrEqual(N.peerSeen, N.peerLan))
+        Net_Send(N.fd, N.peerSeen, buf, n);
 }
+
+static void StartRelay(void);
+
+/* No proven direct path, or the proven one has gone quiet. */
+static bool RelayInUse(void) { return !N.directOk || Now() - N.lastDirect >= DIRECT_SILENCE; }
 
 /* By the proven direct path; without one, through the relay and at every
  * address we have (a direct path may still work one way). */
@@ -205,10 +227,11 @@ static void SendPkt(Packet *p) {
     if (n <= 0) return;
     if (N.directOk) {
         Net_Send(N.fd, N.peer, buf, n);
-        return;
+        if (!RelayInUse()) return;
+        StartRelay(); /* the direct path stopped (a router changed its mind?): the relay as well, till it's back */
     }
     if (N.relayStarted && Relay_State() == RELAY_READY) Relay_Send(buf, n);
-    SendDirectAll(buf, n);
+    if (!N.directOk) SendDirectAll(buf, n);
 }
 
 static void SendHello(void) {
@@ -224,7 +247,7 @@ static void SendHello(void) {
 
 static void SendInput(bool stepped) {
     uint32_t now = Now();
-    if (N.directOk) {
+    if (!RelayInUse()) {
         if (!stepped && now - N.lastSent < DIRECT_RESEND) return;
     } else if (now - N.lastSent < RELAY_SEND_EVERY) {
         return; /* the relay is metered: twenty a second, each carrying every unacked tick */
@@ -256,15 +279,17 @@ static void StartGame(void) {
     N.acc = 0;
     N.stalled = 0;
     N.pingMs = -1;
-    N.lastHeard = N.lastPing = N.lastSent = Now();
+    N.lastHeard = N.lastPing = N.lastSent = N.lastDirect = Now();
     N.peerLeft = false;
 }
 
 static void Handle(const Packet *p, NetAddr from, bool viaRelay) {
     N.lastHeard = Now();
+    if (!viaRelay) N.lastDirect = N.lastHeard;
     switch (p->type) {
         case PKT_HELLO: {
             if (p->u.hello.role == N.role) break;
+            if (!viaRelay && !N.directOk) N.peerSeen = from; /* our HELLOs go there too: SendDirectAll */
             Packet a;
             memset(&a, 0, sizeof(a));
             a.type = PKT_HELLO_ACK;
@@ -330,6 +355,14 @@ static void Handle(const Packet *p, NetAddr from, bool viaRelay) {
     }
 }
 
+/* A packet for this room from a copy of Pond Kings that speaks another
+ * version: say so, rather than let it look like a network fault. */
+static void NoteVersion(const uint8_t *buf, int n) {
+    uint8_t version;
+    uint32_t token;
+    if (N.token != 0 && Wire_Peek(buf, n, &version, &token) && token == N.token && version != WIRE_VERSION) N.otherVersion = version;
+}
+
 /* Everything waiting: STUN answers, the other machine's packets (any
  * address, as long as the room's token is right), the relay's. */
 static void Pump(void) {
@@ -346,13 +379,16 @@ static void Pump(void) {
             continue;
         }
         Packet p;
-        if (N.token == 0 || !Wire_Decode(buf, n, &p) || p.token != N.token) continue;
+        if (N.token == 0) continue;
+        if (!Wire_Decode(buf, n, &p)) { NoteVersion(buf, n); continue; }
+        if (p.token != N.token) continue;
         Handle(&p, from, false);
     }
     if (N.relayStarted)
         while ((n = Relay_Recv(buf, sizeof(buf))) > 0) {
             Packet p;
-            if (!Wire_Decode(buf, n, &p) || p.token != N.token) continue;
+            if (!Wire_Decode(buf, n, &p)) { NoteVersion(buf, n); continue; }
+            if (p.token != N.token) continue;
             Handle(&p, (NetAddr){0, 0}, true);
         }
 }
@@ -362,6 +398,7 @@ static void SendStun(void) {
     int n = Stun_Request(req, sizeof(req), N.stunTx);
     for (int k = 0; k < N.stunCount; k++) Net_Send(N.fd, N.stunServer[k], req, n);
     N.stunSentAt = Now();
+    if (N.stunTries == 0) N.stunFirstAt = N.stunSentAt;
     N.stunTries++;
 }
 
@@ -381,6 +418,7 @@ static void BeginAddresses(NetRole role) {
     TearDown();
     N.role = role;
     N.token = 0;
+    N.peerLeft = false;
     N.fd = Net_Open();
     N.screen = NU_CONNECT;
     N.sel = 0;
@@ -459,6 +497,7 @@ static void BuildSetup(void) {
     w->rivals = (uint8_t)(st->rivals % RIVAL_COUNT);
     w->hostMask = 1;
     w->guestMask = 2;
+    w->speed = (uint8_t)(st->gameSpeed < GAME_SPEED_MIN ? GAME_SPEED_MIN : st->gameSpeed > GAME_SPEED_MAX ? GAME_SPEED_MAX : st->gameSpeed);
 }
 
 static void BeginStarting(void) {
@@ -496,6 +535,10 @@ static void OnReply(CallKind kind, const LobbyReply *r) {
             if (!r->ok) {
                 if (r->missing) ServerTrouble(r, NU_MENU);
                 break; /* a hiccup: the next poll tries again */
+            }
+            if (Limited(r)) { /* polled too often from this connection (someone else hosting on it too?) */
+                Fail("Lots of tries from this connection.", "The room has closed. Try again in an hour.", NULL, NU_MENU);
+                break;
             }
             bool waiting = false;
             if (Json_GetBool(r->body, "waiting", &waiting) && waiting) break;
@@ -589,13 +632,17 @@ static void OnReply(CallKind kind, const LobbyReply *r) {
                     break;
                 }
                 snprintf(c.code, sizeof(c.code), "%s", N.typed);
-                if (N.friendCount < CREWS_MAX_FRIENDS) {
-                    N.friends[N.friendCount] = c;
-                    Crews_Describe(&c.lean, N.friendStyle[N.friendCount], sizeof(N.friendStyle[0]));
-                    N.friendCount++;
+                int at = -1;
+                for (int i = 0; i < N.friendCount; i++)
+                    if (!strcmp(N.friends[i].code, c.code)) at = i;
+                bool known = at >= 0;
+                if (!known && N.friendCount < CREWS_MAX_FRIENDS) at = N.friendCount++;
+                if (at >= 0) {
+                    N.friends[at] = c;
+                    Crews_Describe(&c.lean, N.friendStyle[at], sizeof(N.friendStyle[0]));
                     Crews_SaveFriends(N.friends, N.friendCount);
                 }
-                snprintf(N.crewStatus, sizeof(N.crewStatus), "Added %s.", c.name);
+                snprintf(N.crewStatus, sizeof(N.crewStatus), "%s %s.", known ? "Updated" : "Added", c.name);
                 N.crewError = false;
                 Sfx_Play(SFX_CONFIRM);
             }
@@ -619,6 +666,23 @@ static void PumpCall(void) {
     OnReply(k, &r);
 }
 
+/* The other machine said goodbye, or speaks another version: stop trying. */
+static bool TheyreGone(void) {
+    if (N.otherVersion) {
+        bool theirsNewer = N.otherVersion > WIRE_VERSION;
+        Fail("Your friend has a different version of Pond Kings.",
+             theirsNewer ? "Theirs is newer: update the arcade on this computer, then open a new room."
+                         : "Yours is newer: ask your friend to update their arcade, then open a new room.",
+             NULL, NU_MENU);
+        return true;
+    }
+    if (N.peerLeft) {
+        Fail("Your friend stopped connecting.", "Try a new room.", NULL, NU_MENU);
+        return true;
+    }
+    return false;
+}
+
 /* One frame of whatever connecting step is running. */
 static void Connecting(void) {
     uint32_t now = Now();
@@ -626,7 +690,8 @@ static void Connecting(void) {
         case ST_ADDRESSES: {
             if (N.stunCount > 0 && !N.havePub && now - N.stunSentAt >= STUN_RETRY && N.stunTries < 4) SendStun();
             bool lookedAndNothing = N.stunLooked && N.stunCount == 0;
-            bool timeUp = N.stunLooked && now - N.stageAt > STUN_WAIT;
+            /* timed from the first ask, not from the start: looking the servers up can be slow */
+            bool timeUp = N.stunLooked && N.stunTries > 0 && now - N.stunFirstAt > STUN_WAIT;
             if (!N.havePub && !lookedAndNothing && !timeUp) break;
             if (!N.havePub) {
                 if (!Net_AddrUsable(N.lan)) {
@@ -652,12 +717,11 @@ static void Connecting(void) {
                 SendStun();
                 N.lastKeep = now;
             }
-            if (now - N.stageAt > ROOM_LIFE) {
-                N.closeRoom = false;
+            if (now - N.stageAt > ROOM_LIFE) /* TearDown closes it: nobody may join a room that's gone */
                 Fail("Nobody joined in time.", "The room has closed. Open a new one to try again.", NULL, NU_MENU);
-            }
             break;
         case ST_PUNCHING:
+            if (TheyreGone()) break;
             if (now - N.lastHello >= HELLO_EVERY) {
                 SendHello();
                 N.lastHello = now;
@@ -668,16 +732,20 @@ static void Connecting(void) {
                     StartRelay();
                     RelayState rs = N.relayStarted ? Relay_State() : RELAY_FAILED;
                     if (rs == RELAY_READY) BeginStarting();
-                    else if (rs == RELAY_FAILED)
+                    else if (rs == RELAY_FAILED || now - N.stageAt > HOST_GIVE_UP)
                         Fail("Couldn't reach your friend's computer.", "A direct link didn't work, and neither did the relay.", NULL, NU_MENU);
                 }
             } else {
-                if (!N.directOk && now - N.stageAt > GUEST_RELAY_AFTER) StartRelay();
+                /* no setup yet: the relay too, even with a direct link. The
+                 * host may only hear us (a strict router at our end), and
+                 * then its setup comes by the relay. */
+                if (now - N.stageAt > GUEST_RELAY_AFTER) StartRelay();
                 if (now - N.stageAt > GUEST_GIVE_UP)
                     Fail("Couldn't reach your friend's computer.", "Check that both of you are online, then try a new room.", NULL, NU_MENU);
             }
             break;
         case ST_STARTING:
+            if (TheyreGone()) break;
             if (now - N.lastSetup >= SETUP_EVERY) {
                 Packet p;
                 memset(&p, 0, sizeof(p));
@@ -718,7 +786,7 @@ static int CodeEntry(void) {
         Sfx_Play(SFX_BACK);
     }
     if (IsKeyPressed(KEY_ESCAPE)) return -1;
-    if ((IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER)) && len == N.codeLen) {
+    if (Input_EnterHit() && len == N.codeLen) {
         N.localDevice = DEV_KEYS_LEFT;
         return 1;
     }
@@ -767,8 +835,12 @@ static void LoadCrews(void) {
     PlayStyle ps;
     Crews_LoadStyle(&ps);
     memset(&N.mine, 0, sizeof(N.mine));
+    /* the locker room's crew name; till it's changed, the player's own name
+     * tells friends' crews apart better than another "Rink Rats" */
     char name[80];
-    snprintf(name, sizeof(name), "%s's Crew", N.username);
+    const char *crewName = Team_Crew()->name;
+    if (crewName && crewName[0] && strcmp(crewName, Team_DefaultCrewName()) != 0) snprintf(name, sizeof(name), "%s", crewName);
+    else snprintf(name, sizeof(name), "%s's Crew", N.username);
     Crews_CleanName(name, N.mine.name, sizeof(N.mine.name));
     if (!N.mine.name[0]) snprintf(N.mine.name, sizeof(N.mine.name), "The Rink Rats");
     const TeamStyle *crew = Team_Crew();
@@ -776,7 +848,7 @@ static void LoadCrews(void) {
         if (N.haveJourneyCrew) N.mine.kids[k] = N.journeyCrew[k];
         else {
             Journey_CleanName(crew->kids[k], N.mine.kids[k].name, JOURNEY_NAME_LEN);
-            N.mine.kids[k].build = (uint8_t)k;
+            N.mine.kids[k].build = (uint8_t)Game_RosterBuild(k);
             N.mine.kids[k].trait = TRAIT_NONE;
             N.mine.kids[k].from = -1;
         }
@@ -800,7 +872,18 @@ static int CrewItems(const char *items[3]) {
 static NetUiStep UpdateCrews(void) {
     const char *items[3];
     int itemCount = CrewItems(items);
+    /* a Share or Stop sharing answer adds or takes away a button above the
+     * crews: the cursor stays on the row it was on, and a half-done remove
+     * is called off */
+    if (N.crewItems && itemCount != N.crewItems) {
+        if (N.sel >= N.crewItems) N.sel += itemCount - N.crewItems;
+        else if (N.sel >= itemCount) N.sel = itemCount - 1;
+        N.removing = -1;
+    }
+    N.crewItems = itemCount;
     int total = itemCount + N.friendCount + 1;
+    if (N.sel < 0) N.sel = 0;
+    if (N.sel >= total) N.sel = total - 1;
     MenuPress m = Input_MenuAny();
     if (m.up || m.left) { N.sel = (N.sel + total - 1) % total; N.removing = -1; Sfx_Play(SFX_SELECT); }
     if (m.down || m.right) { N.sel = (N.sel + 1) % total; N.removing = -1; Sfx_Play(SFX_SELECT); }
@@ -820,6 +903,7 @@ static NetUiStep UpdateCrews(void) {
     }
     if (N.sel >= itemCount) {
         int f = N.sel - itemCount;
+        if (f >= N.friendCount) return NETUI_STAY;
         if (N.removing != f) { N.removing = f; Sfx_Play(SFX_SELECT); return NETUI_STAY; }
         for (int i = f; i < N.friendCount - 1; i++) {
             N.friends[i] = N.friends[i + 1];
@@ -913,6 +997,7 @@ static void Open(Settings *s, NuScreen screen) {
     N.crewStatus[0] = '\0';
     N.crewBusy = N.crewError = false;
     N.removing = -1;
+    N.crewItems = 0;
     if (!s->onlineOk) {
         N.afterNotice = screen;
         N.screen = NU_NOTICE;
@@ -1037,12 +1122,8 @@ NetUiStep NetUi_Update(Settings *s) {
                     N.crewError = true;
                     return NETUI_STAY;
                 }
-                for (int i = 0; i < N.friendCount; i++)
-                    if (!strcmp(N.friends[i].code, N.typed)) {
-                        snprintf(N.crewStatus, sizeof(N.crewStatus), "You have that crew already.");
-                        N.crewError = true;
-                        return NETUI_STAY;
-                    }
+                /* a crew you have already: looked up again, so its latest
+                 * kids and habits replace the old copy */
                 char c[32], body[64];
                 Json_Quote(N.typed, c, sizeof(c));
                 snprintf(body, sizeof(body), "{\"p_code\":%s}", c);
@@ -1202,8 +1283,10 @@ void NetUi_Draw(void) {
 
 /* ------------------------------------------------------------ playing */
 
-bool NetUi_StepGame(const PadInput local[MAX_PLAYERS], float dt, void (*onTick)(const Game *g, void *ctx), void *ctx) {
+bool NetUi_StepGame(const PadInput local[MAX_PLAYERS], float dt, void (*onTick)(const Game *g, void *ctx),
+                    void (*onLate)(const Game *g, void *ctx), void *ctx) {
     if (!N.playing) return false;
+    Session_OnLate(&N.session, onLate, ctx);
     Pump();
     PumpCall();
     uint32_t now = Now();
@@ -1231,15 +1314,28 @@ bool NetUi_StepGame(const PadInput local[MAX_PLAYERS], float dt, void (*onTick)(
     }
 
     Session_Catchup(&N.session);
-    /* keep pace with the other machine: whoever is ahead eases off a little */
-    int oneWay = N.pingMs > 0 ? (N.pingMs * TICK_HZ / 2000) : 0;
+    /* both play at the host's pace; and to keep pace with the other machine,
+     * whoever is ahead eases off a little */
+    float speed = (float)NetUi_Speed() / 100.0f;
+    int oneWay = N.pingMs > 0 ? (int)((float)N.pingMs * TICK_HZ * speed / 2000.0f) : 0;
     int adv = Session_Advantage(&N.session, oneWay);
-    float tick = 1.0f / TICK_HZ;
+    float tick = 1.0f / ((float)TICK_HZ * speed);
     if (adv > 1) tick *= 1.0f + 0.025f * (float)(adv - 1 > 4 ? 4 : adv - 1);
     N.acc += dt > 0.25f ? 0.25f : dt;
     int steps = 0;
     bool waiting = false;
     while (N.acc >= tick && steps < 8) {
+        /* After the final whistle there's nothing left to play, so stop:
+         * stepping on would keep both machines a tick or two ahead of each
+         * other's presses, and the result could never be confirmed. Only keep
+         * level with the other machine's tick (it may have run a little past
+         * the whistle on guesses): our presses for those ticks are what lets
+         * its result count. A correction that takes the whistle back starts
+         * the game up again (Session_Catchup above). */
+        if (N.session.game.phase == PH_OVER && N.session.tick >= N.session.remoteTick) {
+            if (N.acc > tick) N.acc = tick;
+            break;
+        }
         if (!Session_CanStep(&N.session)) {
             waiting = true;
             if (N.acc > tick) N.acc = tick;
@@ -1281,6 +1377,7 @@ int NetUi_SlotFor(int localIndex) {
 }
 
 int NetUi_Rivals(void) { return N.setup.rivals % RIVAL_COUNT; }
+int NetUi_Speed(void) { return N.setup.speed >= GAME_SPEED_MIN && N.setup.speed <= GAME_SPEED_MAX ? N.setup.speed : GAME_SPEED_MAX; }
 int NetUi_LocalDevice(void) { return N.localDevice; }
 
 bool NetUi_Settled(void) {
@@ -1298,14 +1395,18 @@ int NetUi_FriendCrews(CrewCard *out, int max) { return Crews_LoadFriends(out, ma
 
 /* ------------------------------------------------------------ pictures */
 
-static void PreviewCrew(CrewCard *c, const char *name, const char *a, const char *b, const char *d, AiLean lean) {
+/* Made-up crews for the pictures: five kids each, in roster order. */
+static const char *const kPreviewMine[TEAM_SIZE] = {"Zippy", "Flurry", "Moose", "Scoot", "Dozer"};
+static const char *const kPreviewMaya[TEAM_SIZE] = {"Dash", "Jo", "Hank", "Sleet", "Biff"};
+static const char *const kPreviewZamboni[TEAM_SIZE] = {"Pip", "Bea", "Grizz", "Ollie", "Gus"};
+
+static void PreviewCrew(CrewCard *c, const char *name, const char *const kids[TEAM_SIZE], AiLean lean) {
     memset(c, 0, sizeof(*c));
     snprintf(c->name, sizeof(c->name), "%s", name);
-    const char *kids[TEAM_SIZE] = {a, b, d};
     for (int k = 0; k < TEAM_SIZE; k++) {
         snprintf(c->kids[k].name, sizeof(c->kids[k].name), "%s", kids[k]);
-        c->kids[k].build = (uint8_t)k;
-        c->kids[k].trait = (uint8_t)(k == 1 ? TRAIT_SNIPER : k == 2 ? TRAIT_WALL : TRAIT_NONE);
+        c->kids[k].build = (uint8_t)Game_RosterBuild(k);
+        c->kids[k].trait = (uint8_t)(k == 1 ? TRAIT_SNIPER : k == 2 ? TRAIT_WALL : k == 4 ? TRAIT_CANNON : TRAIT_NONE);
     }
     c->lean = lean;
 }
@@ -1345,11 +1446,11 @@ void NetUi_Preview(int which, Settings *s) {
         }
         case NETUI_PREVIEW_CREWS:
         case NETUI_PREVIEW_CREW_CODE:
-            PreviewCrew(&N.mine, "TRG's Crew", "Zippy", "Flurry", "Moose", (AiLean){14, -12, 4, -1});
+            PreviewCrew(&N.mine, "TRG's Crew", kPreviewMine, (AiLean){14, -12, 4, -1});
             Crews_Describe(&N.mine.lean, N.myStyle, sizeof(N.myStyle));
             snprintf(N.myCode, sizeof(N.myCode), "H4RV9PQ2");
-            PreviewCrew(&N.friends[0], "Maya's Crew", "Dash", "Jo", "Hank", (AiLean){-10, 22, 18, 0});
-            PreviewCrew(&N.friends[1], "The Zamboni Boys", "Pip", "Bea", "Grizz", (AiLean){20, 0, -14, 1});
+            PreviewCrew(&N.friends[0], "Maya's Crew", kPreviewMaya, (AiLean){-10, 22, 18, 0});
+            PreviewCrew(&N.friends[1], "The Zamboni Boys", kPreviewZamboni, (AiLean){20, 0, -14, 1});
             N.friendCount = 2;
             for (int i = 0; i < N.friendCount; i++) Crews_Describe(&N.friends[i].lean, N.friendStyle[i], sizeof(N.friendStyle[0]));
             N.removing = -1;

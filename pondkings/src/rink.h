@@ -27,12 +27,13 @@
 #define PICKUP_R FX_INT(11)    /* blade to puck centre, to take a loose puck */
 #define RECEIVE_R FX_INT(19)   /* the same for the player a pass is meant for */
 
-/* Where a team's three skaters line up for a faceoff, for team 0 (team 1 is
- * the mirror image): centre, wing, back. */
+/* Where a team's five skaters line up for a faceoff, for team 0 (team 1 is
+ * the mirror image): the centre at the dot, two wings beside him, two
+ * defence behind. */
 #define FORM_CENTRE_X FX_INT(-20)
-#define FORM_WING_X FX_INT(-90)
-#define FORM_WING_Y FX_INT(-110)
-#define FORM_BACK_X FX_INT(-190)
-#define FORM_BACK_Y FX_INT(70)
+#define FORM_WING_X FX_INT(-70)
+#define FORM_WING_Y FX_INT(-100)
+#define FORM_BACK_X FX_INT(-180)
+#define FORM_BACK_Y FX_INT(-65)
 
 #endif

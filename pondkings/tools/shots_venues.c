@@ -12,6 +12,7 @@
  *       -o build/shots-venues $(pkg-config --libs raylib) -lm
  *   ./build/shots-venues build/shots-venues-png */
 #include "raylib.h"
+#include "rlgl.h"
 #include "game.h"
 #include "render.h"
 #include <stdio.h>
@@ -31,13 +32,19 @@ static void Save(const char *name) {
     UnloadImage(img);
 }
 
+/* Drawn as fine as the game draws it (main.c's Win_InitSupersampled). */
+#define SHOT_SCALE 2
+
 static void Begin(void) {
     BeginDrawing(); /* raylib wants a frame around texture drawing */
     BeginTextureMode(sTarget);
     ClearBackground((Color){10, 14, 38, 255});
+    rlPushMatrix();
+    rlScalef(SHOT_SCALE, SHOT_SCALE, 1.0f);
 }
 
 static void End(void) {
+    rlPopMatrix();
     EndTextureMode();
     EndDrawing();
 }
@@ -118,7 +125,7 @@ static void Start(Game *g, const GameSetup *s) {
 static bool Playing(const Game *g) { return g->phase == PH_PLAY && g->phaseTicks > 30; }
 static bool HardOffBoards(const Game *g) { return (g->events & EV_BOARDS) && V2_Len2(g->puck.vel) > (int64_t)FX_INT(4) * FX_INT(4); }
 static bool ReboundSave(const Game *g) { return (g->events & EV_SAVE) && !(g->events & EV_FREEZE); }
-static bool Stoppage(const Game *g) { return g->phase == PH_STOPPAGE; }
+static bool Holding(const Game *g) { return g->phase == PH_PLAY && g->puck.heldBy >= 0 && g->gk[g->puck.heldBy].hold > 0; }
 static bool OnBreak(const Game *g) { return g->phase == PH_BREAK; }
 static bool Facing(const Game *g) { return g->phase == PH_FACEOFF; }
 static bool Scored(const Game *g) { return (g->events & EV_GOAL) != 0; }
@@ -156,7 +163,14 @@ static void InPlay(void) {
     } else {
         Missing("rink-goal", "nobody scored");
     }
-    if (Until(&g, HardOffBoards, 60 * 60 * 3)) {
+    /* hard hits off the boards are rare now; if this game has no more, try others */
+    bool boards = Until(&g, HardOffBoards, 60 * 60 * 3);
+    for (uint64_t seed = 1; !boards && seed <= 20; seed++) {
+        Setup(&s, VENUE_RINK, MODE_MATCH, TWIST_NONE, 20261022 + seed);
+        Start(&g, &s);
+        boards = Until(&g, HardOffBoards, 60 * 60 * 3);
+    }
+    if (boards) {
         Step(&g, 2);
         Shot(&g, &ri, "rink-boards", false);
     } else {
@@ -191,10 +205,17 @@ static void Goalies(void) {
         }
     }
     if (!saved) Missing("goalie-save", "no rebound save");
-    Setup(&s, VENUE_ARENA, MODE_MATCH, TWIST_NONE, 4321);
-    s.goalieStyle[1] = GOALIE_POKER;
-    Start(&g, &s);
-    if (Until(&g, Stoppage, 60 * 60 * 5)) {
+    /* goalies only smother a shot now and then (most give a rebound), so
+     * look through a few arena games for one; he holds it while his team
+     * spreads out for the pass, no whistle */
+    bool held = false;
+    for (uint64_t seed = 4321; seed < 4341 && !held; seed++) {
+        Setup(&s, VENUE_ARENA, MODE_MATCH, TWIST_NONE, seed);
+        s.goalieStyle[1] = GOALIE_POKER;
+        Start(&g, &s);
+        held = Until(&g, Holding, 60 * 60 * 5);
+    }
+    if (held) {
         Step(&g, 12);
         Shot(&g, &ri, "goalie-holds", false);
     } else {
@@ -368,8 +389,8 @@ static void Online(void) {
     static Game g;
     GameSetup s;
     RenderInfo ri = Info();
-    static const char *const kCrew[TEAM_SIZE] = {"Zippy", "Mo-Mo", "Tank"};
-    static const char *const kTheirs[TEAM_SIZE] = {"Ace", "Biscuit", "Crusher"};
+    static const char *const kCrew[TEAM_SIZE] = {"Zippy", "Mo-Mo", "Tank", "Scoot", "Boomer"};
+    static const char *const kTheirs[TEAM_SIZE] = {"Ace", "Biscuit", "Crusher", "Dizzy", "Lump"};
     for (int k = 0; k < TEAM_SIZE; k++) {
         ri.crewNames[k] = kCrew[k];
         ri.rivalNames[k] = kTheirs[k];
@@ -393,8 +414,9 @@ int main(int argc, char **argv) {
     SetTraceLogLevel(LOG_WARNING);
     SetConfigFlags(FLAG_WINDOW_HIDDEN);
     InitWindow(SCREEN_W, SCREEN_H, "pondkings-shots-venues");
-    sTarget = LoadRenderTexture(SCREEN_W, SCREEN_H);
+    sTarget = LoadRenderTexture(SCREEN_W * SHOT_SCALE, SCREEN_H * SHOT_SCALE);
     Render_Init();
+    Render_SetCanvasScale(SHOT_SCALE);
     for (int k = 0; k < 120; k++) Render_Prepare(NULL, 1.0f / 60.0f); /* let the snow and smoke get going */
 
     Backdrops();

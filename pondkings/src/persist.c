@@ -21,6 +21,10 @@ void Settings_Default(Settings *s) {
     s->rivals = 0;
     s->venue = VENUE_POND;
     s->soVenue = VENUE_RINK;
+    s->keeperVenue = VENUE_RINK;
+    s->seasonDifficulty = DIFF_NORMAL;
+    s->lessonsSeen = 0;
+    s->gameSpeed = GAME_SPEED_DEFAULT;
     Input_DefaultKeys(0, s->keys[0]);
     Input_DefaultKeys(1, s->keys[1]);
     s->onlineOk = false;
@@ -38,14 +42,28 @@ static bool ConfigPath(char *out, size_t size, bool makeDir) {
     char dir[600];
     snprintf(dir, sizeof(dir), "%s/pondkings", base);
     if (makeDir) {
-        mkdir(base, 0755);
-        if (mkdir(dir, 0755) != 0 && errno != EEXIST) return false;
+        if (!SafeFile_MakeDirs(dir)) return false; /* and any folder above it that is missing */
     }
     snprintf(out, size, "%s/config.ini", dir);
     return true;
 }
 
 static int Clamp(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
+
+/* One key on two actions, on either side. */
+/* key is on some action other than number i (side i / KA_COUNT, action i % KA_COUNT). */
+static bool KeyUsedElsewhere(const Settings *s, int key, int i) {
+    for (int j = 0; j < 2 * KA_COUNT; j++)
+        if (j != i && s->keys[j / KA_COUNT][j % KA_COUNT] == key) return true;
+    return false;
+}
+
+static bool KeysClash(const Settings *s) {
+    for (int i = 0; i < 2 * KA_COUNT; i++)
+        for (int j = i + 1; j < 2 * KA_COUNT; j++)
+            if (s->keys[i / KA_COUNT][i % KA_COUNT] == s->keys[j / KA_COUNT][j % KA_COUNT]) return true;
+    return false;
+}
 
 bool Settings_Load(Settings *s) {
     Settings_Default(s);
@@ -69,6 +87,10 @@ bool Settings_Load(Settings *s) {
         else if (strcmp(line, "venue") == 0) s->venue = Clamp(v, 0, VENUE_COUNT - 1);
         else if (strcmp(line, "shootout_venue") == 0) s->soVenue = Clamp(v, VENUE_RINK, VENUE_ARENA);
         else if (strcmp(line, "online_ok") == 0) s->onlineOk = v != 0;
+        else if (strcmp(line, "keeper_venue") == 0) s->keeperVenue = Clamp(v, VENUE_RINK, VENUE_ARENA);
+        else if (strcmp(line, "season_difficulty") == 0) s->seasonDifficulty = Clamp(v, 0, DIFF_COUNT - 1);
+        else if (strcmp(line, "lessons_seen") == 0) s->lessonsSeen = (unsigned)Clamp(v, 0, (1 << DRILL_COUNT) - 1);
+        else if (strcmp(line, "game_speed") == 0) s->gameSpeed = Clamp(v, GAME_SPEED_MIN, GAME_SPEED_MAX) / 10 * 10;
         else {
             for (int h = 0; h < 2; h++)
                 for (int a = 0; a < KA_COUNT; a++) {
@@ -81,6 +103,17 @@ bool Settings_Load(Settings *s) {
         }
     }
     fclose(f);
+    /* no key may do two things (a hand edit, or a file from before rebinding
+     * swapped keys): a key that clashes goes back to its own default when
+     * that's free, and if anything still clashes, both sides go back */
+    int def[2][KA_COUNT];
+    Input_DefaultKeys(0, def[0]);
+    Input_DefaultKeys(1, def[1]);
+    for (int i = 0; i < 2 * KA_COUNT; i++) {
+        int h = i / KA_COUNT, a = i % KA_COUNT;
+        if (KeyUsedElsewhere(s, s->keys[h][a], i) && !KeyUsedElsewhere(s, def[h][a], i)) s->keys[h][a] = def[h][a];
+    }
+    if (KeysClash(s)) memcpy(s->keys, def, sizeof(def));
     return true;
 }
 
@@ -92,6 +125,7 @@ bool Settings_Save(const Settings *s) {
     fprintf(f, "# Pond Kings settings\n");
     fprintf(f, "sfx_volume=%d\nsound=%d\nperiod_minutes=%d\ndifficulty=%d\nrivals=%d\nvenue=%d\nshootout_venue=%d\nonline_ok=%d\n",
             s->sfxVolume, s->sound ? 1 : 0, s->periodMinutes, s->difficulty, s->rivals, s->venue, s->soVenue, s->onlineOk ? 1 : 0);
+    fprintf(f, "keeper_venue=%d\nseason_difficulty=%d\nlessons_seen=%u\ngame_speed=%d\n", s->keeperVenue, s->seasonDifficulty, s->lessonsSeen, s->gameSpeed);
     for (int h = 0; h < 2; h++)
         for (int a = 0; a < KA_COUNT; a++) {
             const char *name = Keys_NameFromCode(s->keys[h][a]);

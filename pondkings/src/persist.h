@@ -17,6 +17,10 @@ typedef struct {
     int soVenue;       /* shootout: VENUE_RINK or VENUE_ARENA */
     int keys[2][KA_COUNT]; /* the two keyboard halves */
     bool onlineOk;     /* the online notice has been read and accepted */
+    int keeperVenue;   /* in goal: VENUE_RINK or VENUE_ARENA */
+    int seasonDifficulty; /* the town teams in a new Winter season: Difficulty */
+    unsigned lessonsSeen; /* bit d: the lesson for drill d has been shown */
+    int gameSpeed;     /* GAME_SPEED_MIN..GAME_SPEED_MAX percent, in tens */
 } Settings;
 
 void Settings_Default(Settings *s);

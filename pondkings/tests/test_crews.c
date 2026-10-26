@@ -15,11 +15,11 @@ static CrewCard SampleCrew(void) {
     CrewCard c;
     memset(&c, 0, sizeof(c));
     snprintf(c.name, sizeof(c.name), "TRG's Crew");
-    const char *names[TEAM_SIZE] = {"Zippy", "Flurry", "Moose"};
+    const char *names[TEAM_SIZE] = {"Zippy", "Flurry", "Moose", "Dot", "Grizz"};
     for (int k = 0; k < TEAM_SIZE; k++) {
         snprintf(c.kids[k].name, sizeof(c.kids[k].name), "%s", names[k]);
-        c.kids[k].build = (uint8_t)k;
-        c.kids[k].trait = (uint8_t)(k == 1 ? TRAIT_SNIPER : k == 2 ? TRAIT_WALL : TRAIT_NONE);
+        c.kids[k].build = (uint8_t)Game_RosterBuild(k);
+        c.kids[k].trait = (uint8_t)(k == 1 ? TRAIT_SNIPER : k == 2 ? TRAIT_WALL : k == 4 ? TRAIT_CANNON : TRAIT_NONE);
     }
     c.lean = (AiLean){12, -8, 25, -1};
     return c;
@@ -28,20 +28,22 @@ static CrewCard SampleCrew(void) {
 static void test_crews_text(void) {
     CrewCard c = SampleCrew(), back;
     char text[CREW_TEXT_MAX + 8];
-    CHECK(Crews_Encode(&c, text, sizeof(text)) && strcmp(text, "1;Zippy,0,0;Flurry,1,2;Moose,2,6;12,-8,25,-1") == 0, "crews: a crew as one line of text");
-    CHECK(Crews_Decode("TRG's Crew", text, &back) && !strcmp(back.name, "TRG's Crew") && !strcmp(back.kids[1].name, "Flurry") &&
-          back.kids[2].trait == TRAIT_WALL && back.kids[0].from == JOURNEY_FRIEND && back.lean.check == 25 && back.lean.side == -1,
+    CHECK(Crews_Encode(&c, text, sizeof(text)) && strcmp(text, "1;Zippy,0,0;Flurry,1,2;Moose,2,6;Dot,0,0;Grizz,2,1;12,-8,25,-1") == 0, "crews: a crew as one line of text");
+    CHECK(Crews_Decode("TRG's Crew", text, &back) && !strcmp(back.name, "TRG's Crew") && !strcmp(back.kids[1].name, "Flurry") && !strcmp(back.kids[4].name, "Grizz") &&
+          back.kids[2].trait == TRAIT_WALL && back.kids[4].trait == TRAIT_CANNON && back.kids[0].from == JOURNEY_FRIEND && back.lean.check == 25 && back.lean.side == -1,
           "crews: and back again, every kid and habit");
-    CHECK(!Crews_Decode("X", "2;Zippy,0,0;Sam,1,0;Tank,2,0;0,0,0,0", &back), "crews: another format version is refused");
-    CHECK(!Crews_Decode("X", "1;Zippy,0,0;Sam,1,0;0,0,0,0", &back), "crews: two kids is not a crew");
-    CHECK(!Crews_Decode("X", "1;Zippy,3,0;Sam,1,0;Tank,2,0;0,0,0,0", &back), "crews: an unknown build is refused");
-    CHECK(!Crews_Decode("X", "1;Zippy,0,7;Sam,1,0;Tank,2,0;0,0,0,0", &back), "crews: an unknown move is refused");
-    CHECK(!Crews_Decode("X", "1;Zippy,0,0;Sam,1,0;Tank,2,0;0,0,0,2", &back), "crews: a side that isn't one is refused");
-    CHECK(!Crews_Decode("X", "1;Zippy,0,0;Sam,1,0;Tank,2,0;0,0,0,0;extra", &back), "crews: anything left over is refused");
-    CHECK(!Crews_Decode("X", "1;ThisNameIsFarTooLong,0,0;Sam,1,0;Tank,2,0;0,0,0,0", &back), "crews: a name too long is refused");
-    CHECK(!Crews_Decode("X", "1;,0,0;Sam,1,0;Tank,2,0;0,0,0,0", &back), "crews: an empty name is refused");
-    CHECK(!Crews_Decode("", "1;Zippy,0,0;Sam,1,0;Tank,2,0;0,0,0,0", &back), "crews: a crew needs a name");
-    CHECK(Crews_Decode("X", "1;Zippy,0,0;Sam,1,0;Tank,2,0;99,-99,0,1", &back) && back.lean.shoot == 30 && back.lean.pass == -30,
+#define REST ";Sam,1,0;Tank,2,0;Pip,0,0;Moose,2,0" /* the other four kids */
+    CHECK(!Crews_Decode("X", "2;Zippy,0,0" REST ";0,0,0,0", &back), "crews: another format version is refused");
+    CHECK(!Crews_Decode("X", "1;Zippy,0,0;Sam,1,0;Tank,2,0;0,0,0,0", &back), "crews: three kids is not a crew any more");
+    CHECK(!Crews_Decode("X", "1;Zippy,0,0;Sam,1,0;Tank,2,0;Pip,0,0;0,0,0,0", &back), "crews: nor is four");
+    CHECK(!Crews_Decode("X", "1;Zippy,3,0" REST ";0,0,0,0", &back), "crews: an unknown build is refused");
+    CHECK(!Crews_Decode("X", "1;Zippy,0,7" REST ";0,0,0,0", &back), "crews: an unknown move is refused");
+    CHECK(!Crews_Decode("X", "1;Zippy,0,0" REST ";0,0,0,2", &back), "crews: a side that isn't one is refused");
+    CHECK(!Crews_Decode("X", "1;Zippy,0,0" REST ";0,0,0,0;extra", &back), "crews: anything left over is refused");
+    CHECK(!Crews_Decode("X", "1;ThisNameIsFarTooLong,0,0" REST ";0,0,0,0", &back), "crews: a name too long is refused");
+    CHECK(!Crews_Decode("X", "1;,0,0" REST ";0,0,0,0", &back), "crews: an empty name is refused");
+    CHECK(!Crews_Decode("", "1;Zippy,0,0" REST ";0,0,0,0", &back), "crews: a crew needs a name");
+    CHECK(Crews_Decode("X", "1;Zippy,0,0" REST ";99,-99,0,1", &back) && back.lean.shoot == 30 && back.lean.pass == -30,
           "crews: habits from the server are kept within bounds");
     char name[32];
     Crews_CleanName("  Bad|Name=;With,Separators and much too long  ", name, sizeof(name));
@@ -95,7 +97,7 @@ static void test_crews_files(void) {
     snprintf(path, sizeof(path), "%s/pondkings/crews.txt", dir);
     FILE *f = fopen(path, "a");
     if (f) {
-        fputs("garbage line\nCCCC4444|Bad|1;x,9,9;y,0,0;z,0,0;0,0,0,0\nAAAA2222|Dup|1;Zippy,0,0;Sam,1,0;Tank,2,0;0,0,0,0\n", f);
+        fputs("garbage line\nCCCC4444|Bad|1;x,9,9;y,0,0;z,0,0;0,0,0,0\nAAAA2222|Dup|1;Zippy,0,0" REST ";0,0,0,0\n", f);
         fclose(f);
     }
     CHECK(Crews_LoadFriends(list, CREWS_MAX_FRIENDS) == 2, "crews: broken lines and repeats in the file are skipped");

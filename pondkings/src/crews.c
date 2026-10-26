@@ -206,8 +206,7 @@ static bool DataPath(const char *file, char *out, size_t size) {
     }
     char dir[520];
     snprintf(dir, sizeof(dir), "%s/pondkings", base);
-    mkdir(base, 0755);
-    if (mkdir(dir, 0755) != 0 && errno != EEXIST) return false;
+    if (!SafeFile_MakeDirs(dir)) return false; /* and any folder above it that is missing */
     int n = snprintf(out, size, "%s/%s", dir, file);
     return n > 0 && (size_t)n < size;
 }
@@ -359,12 +358,12 @@ bool Crews_Secret(char *out, size_t size) {
         out[i * 2 + 1] = kHex[raw[i] & 15];
     }
     out[64] = '\0';
-    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
-    if (fd < 0) return false;
-    char line[80];
-    int n = snprintf(line, sizeof(line), "%s\n", out);
-    bool ok = write(fd, line, (size_t)n) == n;
-    fchmod(fd, 0600);
-    close(fd);
-    return ok;
+    /* written whole or not at all: a half-written key would mean a new one
+     * next time, and the crew shared under the old one could never be taken
+     * off the server */
+    FILE *w = SafeFile_Open(path);
+    if (!w) return false;
+    fchmod(fileno(w), 0600); /* before the key goes in; the rename keeps it */
+    fprintf(w, "%s\n", out);
+    return SafeFile_Close(w);
 }

@@ -72,11 +72,49 @@ static void Fingerprint(Session *s) {
     }
 }
 
+void Session_OnLate(Session *s, void (*onLate)(const Game *g, void *ctx), void *ctx) {
+    s->onLate = onLate;
+    s->lateCtx = ctx;
+}
+
+/* Tick t, stepped for the first time: everything in it is shown (onTick). */
+static void Shown(Session *s, uint32_t t) {
+    s->shownEvents[t % SESSION_RING] = s->game.events;
+    for (int i = 0; i < SKATERS; i++) s->shownFlags[t % SESSION_RING][i] = s->game.sk[i].flags;
+}
+
+/* Tick t, stepped again after a correction: what it has now that wasn't
+ * shown before goes to onLate. (Something shown on a guess that turned out
+ * wrong can't be taken back; it was only there for a tick or two.) */
+static void ShowLate(Session *s, uint32_t t) {
+    uint32_t *ev = &s->shownEvents[t % SESSION_RING];
+    uint8_t *fl = s->shownFlags[t % SESSION_RING];
+    uint32_t newEvents = s->game.events & ~*ev;
+    uint8_t newFlags[SKATERS];
+    bool any = newEvents != 0;
+    for (int i = 0; i < SKATERS; i++) {
+        newFlags[i] = (uint8_t)(s->game.sk[i].flags & ~fl[i]);
+        if (newFlags[i]) any = true;
+    }
+    if (!any) return;
+    *ev |= newEvents;
+    for (int i = 0; i < SKATERS; i++) fl[i] |= newFlags[i];
+    if (!s->onLate) return;
+    static Game late; /* too big for the stack, and only ever used here, on one thread */
+    late = s->game;
+    late.events = newEvents;
+    for (int i = 0; i < SKATERS; i++) late.sk[i].flags = newFlags[i];
+    s->onLate(&late, s->lateCtx);
+}
+
 void Session_Catchup(Session *s) {
     if (s->rollbackFrom < s->tick) {
         uint32_t from = s->rollbackFrom;
         s->game = s->snap[from % SESSION_SNAPS];
-        for (uint32_t t = from; t < s->tick; t++) StepOnce(s, t);
+        for (uint32_t t = from; t < s->tick; t++) {
+            StepOnce(s, t);
+            ShowLate(s, t);
+        }
         s->rollbacks++;
         s->resimTicks += s->tick - from;
     }
@@ -97,6 +135,7 @@ void Session_Step(Session *s, const PadInput local[MAX_PLAYERS], void (*onTick)(
 
     Session_Catchup(s);
     StepOnce(s, s->tick);
+    Shown(s, s->tick);
     s->tick++;
     if (onTick) onTick(&s->game, ctx);
     Fingerprint(s);

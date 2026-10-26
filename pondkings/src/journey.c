@@ -97,7 +97,7 @@ void Journey_New(Journey *j, uint64_t seed, const CrewCard *friendCrew) {
     const TeamStyle *crew = Team_Crew();
     for (int k = 0; k < TEAM_SIZE; k++) {
         Journey_CleanName(crew->kids[k], j->crew[k].name, JOURNEY_NAME_LEN);
-        j->crew[k].build = (uint8_t)k;
+        j->crew[k].build = (uint8_t)Game_RosterBuild(k);
         j->crew[k].trait = crew->traits[k];
         j->crew[k].from = -1;
     }
@@ -126,8 +126,8 @@ const char *Journey_StageName(int stage) {
 const char *Journey_GameName(const Journey *j) {
     static const char *const kNames[JOURNEY_GAMES] = {"Game 1 of 3", "Game 2 of 3", "Game 3 of 3"};
     if (j->stage == JOURNEY_STAGES - 1 && j->game == JOURNEY_GAMES - 1) return "The final";
-    if (j->stage == JOURNEY_STAGES - 1 && j->game == 0) return "The semifinal";
-    if (j->stage == JOURNEY_STAGES - 1 && j->game == 1) return "The second round";
+    if (j->stage == JOURNEY_STAGES - 1 && j->game == 0) return "The first round";
+    if (j->stage == JOURNEY_STAGES - 1 && j->game == 1) return "The semifinal";
     return kNames[j->game < JOURNEY_GAMES ? j->game : 0];
 }
 
@@ -162,7 +162,7 @@ void Journey_Setup(const Journey *j, GameSetup *s, const int8_t slotTeam[MAX_PLA
     } else {
         const TeamStyle *t = Team_Rival(opp);
         for (int k = 0; k < TEAM_SIZE; k++) {
-            s->build[1][k] = (uint8_t)k;
+            s->build[1][k] = (uint8_t)Game_RosterBuild(k);
             s->trait[1][k] = t->traits[k];
         }
         s->goalieStyle[1] = t->goalieStyle;
@@ -188,6 +188,7 @@ int Journey_Level(const Journey *j) { return j->wins; }
 void Journey_Result(Journey *j, const Game *g, JourneyResult *out) {
     memset(out, 0, sizeof(*out));
     if (!j->active || j->finished || g->phase != PH_OVER) return;
+    j->canSign = 0; /* a signing left waiting from the last win is gone: only a win signs */
     int opp = Journey_Opponent(j);
     out->won = g->winner == 0;
     out->points = Journey_GamePoints(g, 0);
@@ -242,20 +243,26 @@ void Journey_SignOptions(const Journey *j, CrewKid out[TEAM_SIZE]) {
         } else if (opp >= 0 && opp < RIVAL_COUNT) {
             const TeamStyle *t = Team_Rival(opp);
             Journey_CleanName(t->kids[k], out[k].name, JOURNEY_NAME_LEN);
-            out[k].build = (uint8_t)k;
+            out[k].build = (uint8_t)Game_RosterBuild(k);
             out[k].trait = t->traits[k];
             out[k].from = (int8_t)opp;
         }
     }
 }
 
+bool Journey_OnCrew(const Journey *j, const CrewKid *k) {
+    for (int c = 0; c < TEAM_SIZE; c++)
+        if (j->crew[c].from == k->from && strcmp(j->crew[c].name, k->name) == 0) return true;
+    return false;
+}
+
 void Journey_Sign(Journey *j, int theirKid, int releaseOurs) {
     if (!j->canSign) return;
-    j->canSign = 0;
     if (theirKid < 0 || theirKid >= TEAM_SIZE || releaseOurs < 0 || releaseOurs >= TEAM_SIZE) return;
     CrewKid options[TEAM_SIZE];
     Journey_SignOptions(j, options);
-    if (options[theirKid].name[0] == '\0') return;
+    if (options[theirKid].name[0] == '\0' || Journey_OnCrew(j, &options[theirKid])) return; /* one of each kid */
+    j->canSign = 0;
     j->crew[releaseOurs] = options[theirKid];
 }
 
@@ -275,8 +282,7 @@ static bool DataPath(char *out, size_t size, bool make) {
     char dir[600];
     snprintf(dir, sizeof(dir), "%s/pondkings", base);
     if (make) {
-        mkdir(base, 0755);
-        if (mkdir(dir, 0755) != 0 && errno != EEXIST) return false;
+        if (!SafeFile_MakeDirs(dir)) return false; /* and any folder above it that is missing */
     }
     snprintf(out, size, "%s/journey.txt", dir);
     return true;
@@ -394,6 +400,15 @@ bool Journey_Load(Journey *j) {
         if (!ok) Schedule(j, s);
     }
     if (j->chances == 0 && !j->finished) j->finished = 1;
+    if (j->finished) { j->active = 0; j->canSign = 0; } /* over is over, whatever else the file says */
+    const TeamStyle *crew = Team_Crew();
+    for (int k = 0; k < TEAM_SIZE; k++) /* a kid the file lost: back to the crew's own */
+        if (j->crew[k].name[0] == '\0') {
+            Journey_CleanName(crew->kids[k], j->crew[k].name, JOURNEY_NAME_LEN);
+            j->crew[k].build = (uint8_t)Game_RosterBuild(k);
+            j->crew[k].trait = crew->traits[k];
+            j->crew[k].from = -1;
+        }
     return j->active || j->finished;
 }
 

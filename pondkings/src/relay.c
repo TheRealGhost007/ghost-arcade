@@ -13,6 +13,7 @@
 #define QUEUE 96
 #define HEARTBEAT_MS 25000
 #define JOIN_TIMEOUT_MS 10000
+#define CONNECT_LIMIT_MS 12000 /* the whole wss upgrade: a server that finishes TLS and then says nothing mustn't hang it */
 #define JOIN_REF 1
 
 typedef struct {
@@ -65,9 +66,13 @@ static bool Quitting(void) {
     return q;
 }
 
+/* While the worker connects: when it gives up (the worker's own; one runs at a time). */
+static uint32_t sConnectBy;
+
 static int AbortConnect(void *ud, curl_off_t a, curl_off_t b, curl_off_t c, curl_off_t d) {
     (void)ud; (void)a; (void)b; (void)c; (void)d;
-    return Quitting() ? 1 : 0;
+    if (Quitting()) return 1;
+    return sConnectBy && (int32_t)(Net_Millis() - sConnectBy) > 0 ? 1 : 0;
 }
 
 static void WaitFd(curl_socket_t fd, short events, int ms) {
@@ -111,7 +116,11 @@ static void *Worker(void *arg) {
     curl_easy_setopt(h, CURLOPT_XFERINFOFUNCTION, AbortConnect);
     curl_easy_setopt(h, CURLOPT_USERAGENT, "pondkings");
     curl_socket_t fd = CURL_SOCKET_BAD;
-    if (curl_easy_perform(h) != CURLE_OK || curl_easy_getinfo(h, CURLINFO_ACTIVESOCKET, &fd) != CURLE_OK || fd == CURL_SOCKET_BAD) {
+    sConnectBy = Net_Millis() + CONNECT_LIMIT_MS;
+    if (!sConnectBy) sConnectBy = 1;
+    CURLcode connected = curl_easy_perform(h);
+    sConnectBy = 0;
+    if (connected != CURLE_OK || curl_easy_getinfo(h, CURLINFO_ACTIVESOCKET, &fd) != CURLE_OK || fd == CURL_SOCKET_BAD) {
         SetState(RELAY_FAILED);
         curl_easy_cleanup(h);
         return NULL;

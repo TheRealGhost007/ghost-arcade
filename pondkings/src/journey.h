@@ -74,9 +74,10 @@ const char *Journey_OpponentName(const Journey *j, int opponent);
 void Journey_Setup(const Journey *j, GameSetup *s, const int8_t slotTeam[MAX_PLAYERS], uint64_t seed, int periodMinutes);
 /* After a game: points, progress, grudges. */
 void Journey_Result(Journey *j, const Game *g, JourneyResult *out);
-/* Signing, after a win: the beaten team's three kids. */
+/* Signing, after a win: the beaten team's five kids. */
 void Journey_SignOptions(const Journey *j, CrewKid out[TEAM_SIZE]);
-void Journey_Sign(Journey *j, int theirKid, int releaseOurs);
+void Journey_Sign(Journey *j, int theirKid, int releaseOurs); /* refused for a kid already on the crew */
+bool Journey_OnCrew(const Journey *j, const CrewKid *k);       /* that kid is on the crew now */
 void Journey_Pass(Journey *j);
 long Journey_GamePoints(const Game *g, int team);
 int Journey_Level(const Journey *j);            /* games won: 0..9 */

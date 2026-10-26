@@ -23,5 +23,6 @@ void Ai_Command(Game *g, int i, Cmd *out);
 fx Ai_SpeedFactor(int level);               /* computer skaters' top speed, x1.0 at best */
 int Ai_FaceoffReaction(Game *g, int team);  /* ticks after the drop a computer centre goes for it */
 int Ai_ShotScatter(int level);              /* extra spread on a computer's shots, in world units */
+int Ai_GoalieHold(Game *g, int team);       /* ticks a computer team's goalie holds a puck before playing it out */
 
 #endif

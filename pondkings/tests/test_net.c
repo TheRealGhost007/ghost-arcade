@@ -18,6 +18,7 @@ static WireSetup NetSetup(uint64_t seed, int venue) {
     w.rivals = 2;
     w.hostMask = 1;
     w.guestMask = 2;
+    w.speed = GAME_SPEED_DEFAULT;
     return w;
 }
 
@@ -127,6 +128,23 @@ static void test_wire_packets(void) {
     CHECK(!Wire_SetupValid(&bad), "wire: an unknown build is refused");
     bad = good; bad.hostMask = 0;
     CHECK(!Wire_SetupValid(&bad), "wire: a machine with no players is refused");
+    bad = good; bad.speed = GAME_SPEED_MIN - 1;
+    bool slowRefused = !Wire_SetupValid(&bad);
+    bad.speed = GAME_SPEED_MAX + 1;
+    CHECK(slowRefused && !Wire_SetupValid(&bad), "wire: a pace of play out of range is refused");
+    {
+        Packet sp, back;
+        memset(&sp, 0, sizeof(sp));
+        sp.type = PKT_SETUP;
+        sp.token = 7;
+        sp.u.setup = good;
+        sp.u.setup.speed = GAME_SPEED_MIN;
+        uint8_t sbuf[WIRE_MAX];
+        int slen = Wire_Encode(&sp, sbuf, sizeof(sbuf));
+        bool same = slen > 0 && Wire_Decode(sbuf, slen, &back) && back.u.setup.speed == GAME_SPEED_MIN;
+        sbuf[2] = 1; /* a 1.0 / 1.1.0 copy: no pace in its setup, so the versions don't pair */
+        CHECK(same && !Wire_Decode(sbuf, slen, &back), "wire: the pace of play goes with the setup, and older versions are refused");
+    }
 
     CHECK(Wire_TokenFromKey("0123456789abcdef0123456789abcdef") != Wire_TokenFromKey("0123456789abcdef0123456789abcdee") &&
           Wire_TokenFromKey("") != 0, "wire: tokens differ by room and are never 0");
@@ -342,6 +360,78 @@ static void test_session_online(void) {
 
 static int sTickCount;
 static void CountTick(const Game *g, void *ctx) { (void)g; (void)ctx; sTickCount++; }
+
+/* Online, the other player's shots and hits reach this screen late (their
+ * presses come a few ticks behind), on ticks stepped again after a
+ * correction. They still have to be seen, and heard, once each. */
+static uint32_t sShownEv[NET_TICKS + 64], sFirstEv[NET_TICKS + 64];
+static int sLateCalls, sTwice;
+static void ShowTick(const Game *g, void *ctx) {
+    (void)ctx;
+    uint32_t t = g->tick - 1; /* the tick just stepped */
+    if (t >= NET_TICKS + 64) return;
+    sFirstEv[t] = sShownEv[t] = g->events;
+}
+static void ShowLate(const Game *g, void *ctx) {
+    (void)ctx;
+    sLateCalls++;
+    uint32_t t = g->tick - 1;
+    if (t >= NET_TICKS + 64) return;
+    if (sShownEv[t] & g->events) sTwice++; /* shown already: it would flash or sound twice */
+    sShownEv[t] |= g->events;
+}
+
+static void test_session_late_events(void) {
+    WireSetup ws = NetSetup(31, VENUE_RINK);
+    Session *a = &sSessA, *b = &sSessB;
+    Session_Init(a, &ws.setup, ws.hostMask, ws.guestMask);
+    Session_Init(b, &ws.setup, ws.guestMask, ws.hostMask);
+    Session_OnLate(a, ShowLate, NULL);
+    memset(&sPressLog, 0, sizeof(sPressLog));
+    memset(sShownEv, 0, sizeof(sShownEv));
+    memset(sFirstEv, 0, sizeof(sFirstEv));
+    sLinkAB.count = sLinkBA.count = 0;
+    sLateCalls = sTwice = 0;
+    LinkShape far = {3, 0, 0, 0}, clean = {1, 0, 0, 0};
+    PadInput none[MAX_PLAYERS] = {{0, 0}};
+    int seenA = 0, seenB = 0;
+    for (int now = 0; now < 40000; now++) {
+        bool cleanNow = a->tick >= NET_TICKS && b->tick >= NET_TICKS;
+        LinkDeliver(&sLinkAB, now, b, &seenB);
+        LinkDeliver(&sLinkBA, now, a, &seenA);
+        if (a->tick < NET_TICKS && Session_CanStep(a)) Session_Step(a, none, ShowTick, NULL); /* this machine's player stands still */
+        if (b->tick < NET_TICKS && Session_CanStep(b)) {
+            PadInput mash[MAX_PLAYERS];
+            RandomInputs(mash);
+            sPressLog.in[b->localKnown][1] = (PadInput){mash[1].dir, (uint8_t)(mash[1].buttons & BTN_ALL)};
+            Session_Step(b, mash, NULL, NULL);
+        }
+        SendState(a, &sLinkAB, cleanNow ? &clean : &far, now);
+        SendState(b, &sLinkBA, cleanNow ? &clean : &far, now);
+        if (cleanNow) {
+            Session_Catchup(a);
+            Session_Catchup(b);
+            if (Session_Settled(a) && Session_Settled(b) && sLinkAB.count == 0 && sLinkBA.count == 0) break;
+        }
+    }
+    static Game ref;
+    Game_Init(&ref, &ws.setup);
+    int events = 0, hidden = 0, missed = 0;
+    for (int t = 0; t < NET_TICKS; t++) {
+        Game_Step(&ref, sPressLog.in[t]);
+        for (uint32_t bit = 1; bit; bit <<= 1) {
+            if (!(ref.events & bit)) continue;
+            events++;
+            if (!(sFirstEv[t] & bit)) hidden++;  /* the first stepping, on a guess, didn't have it */
+            if (!(sShownEv[t] & bit)) missed++;  /* and nothing showed it later either */
+        }
+    }
+    CHECK(Session_Settled(a) && Game_Hash(&a->game) == Game_Hash(&ref), "online late events: the game itself is right");
+    CHECK(events > 50 && hidden > 5, "online late events: three ticks of lag hides some of what happened from the first stepping");
+    CHECK(missed == 0 && sTwice == 0 && sLateCalls > 0, "online late events: everything that happened is shown and heard, once");
+    if (missed || sTwice || hidden <= 5)
+        printf("    %d events, %d hidden at first, %d never shown, %d shown twice, %d late calls\n", events, hidden, missed, sTwice, sLateCalls);
+}
 
 static void test_session_ticks_once(void) {
     WireSetup ws = NetSetup(21, VENUE_POND);

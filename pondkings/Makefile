@@ -30,9 +30,12 @@ OBJECTS := $(SOURCES:$(SRC_DIR)/%.c=$(BUILD_DIR)/%.o) $(COMMON_MODULES:%=$(BUILD
 DEPS := $(OBJECTS:.o=.d)
 
 # Everything that needs neither raylib nor libcurl: the rules, the Journey,
-# and online play's packets, rollback, crews, sockets and server messages.
-# The tests (and CI, which has only a compiler) build just these.
-CORE_SOURCES := $(COMMON_DIR)/rng.c $(COMMON_DIR)/safefile.c $(SRC_DIR)/game.c $(SRC_DIR)/ai.c $(SRC_DIR)/journey.c $(SRC_DIR)/teams.c $(SRC_DIR)/wire.c $(SRC_DIR)/session.c $(SRC_DIR)/crews.c $(SRC_DIR)/net.c $(SRC_DIR)/netmsg.c
+# the season, the ladder, the locker room and the records, and online play's
+# packets, rollback, crews, sockets and server messages. The tests (and CI,
+# which has only a compiler) build just these.
+CORE_SOURCES := $(COMMON_DIR)/rng.c $(COMMON_DIR)/safefile.c $(SRC_DIR)/game.c $(SRC_DIR)/ai.c $(SRC_DIR)/journey.c $(SRC_DIR)/teams.c \
+	$(SRC_DIR)/season.c $(SRC_DIR)/ladder.c $(SRC_DIR)/gear.c $(SRC_DIR)/profile.c $(SRC_DIR)/stats.c $(SRC_DIR)/board.c \
+	$(SRC_DIR)/wire.c $(SRC_DIR)/session.c $(SRC_DIR)/crews.c $(SRC_DIR)/net.c $(SRC_DIR)/netmsg.c
 TEST_SOURCES := $(TEST_DIR)/test_main.c $(CORE_SOURCES)
 
 PREFIX ?= $(HOME)/.local
@@ -72,17 +75,22 @@ test: | $(BUILD_DIR)
 	./$(TEST_TARGET)
 
 # Pictures of the real screens from a hidden window, written to build/shots:
-# the menus, the Journey, results and the online screens (tools/shots.c),
-# and the venues, goalies, slapshots, breaks, replays, the shootout and the
-# twists (tools/shots_venues.c). Nothing is shown on the desktop.
+# the menus, the Journey, results, the online screens and the single-player
+# screens (tools/shots.c), the venues, goalies, slapshots, breaks, replays,
+# the shootout and the twists (tools/shots_venues.c), and the drills, a
+# player in goal, first to three and the gear (tools/shots_solo.c). Nothing
+# is shown on the desktop.
 SHOTS_LIB := $(filter-out $(SRC_DIR)/main.c,$(SOURCES)) $(COMMON_MODULES:%=$(COMMON_DIR)/%.c)
 SHOTS_VENUES_TARGET := $(BUILD_DIR)/pondkings-shots-venues
+SHOTS_SOLO_TARGET := $(BUILD_DIR)/pondkings-shots-solo
 shots: | $(BUILD_DIR)
 	$(CC) -std=c17 -O1 -g $(WARN_FLAGS) $(INCLUDES) $(RAYLIB_CFLAGS) $(CURL_CFLAGS) tools/shots.c $(SHOTS_LIB) -o $(SHOTS_TARGET) $(RAYLIB_LIBS) $(CURL_LIBS) -lm
 	$(CC) -std=c17 -O1 -g $(WARN_FLAGS) $(INCLUDES) $(RAYLIB_CFLAGS) $(CURL_CFLAGS) tools/shots_venues.c $(SHOTS_LIB) -o $(SHOTS_VENUES_TARGET) $(RAYLIB_LIBS) $(CURL_LIBS) -lm
+	$(CC) -std=c17 -O1 -g $(WARN_FLAGS) $(INCLUDES) $(RAYLIB_CFLAGS) $(CURL_CFLAGS) tools/shots_solo.c $(SHOTS_LIB) -o $(SHOTS_SOLO_TARGET) $(RAYLIB_LIBS) $(CURL_LIBS) -lm
 	mkdir -p $(BUILD_DIR)/shots
 	./$(SHOTS_TARGET) $(BUILD_DIR)/shots
 	./$(SHOTS_VENUES_TARGET) $(BUILD_DIR)/shots
+	./$(SHOTS_SOLO_TARGET) $(BUILD_DIR)/shots
 
 clean:
 	rm -rf $(BUILD_DIR)

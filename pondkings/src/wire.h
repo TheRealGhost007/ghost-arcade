@@ -14,7 +14,7 @@
  * machines worked out from their room's random relay key (packets from any
  * other game are ignored). */
 
-#define WIRE_VERSION 1
+#define WIRE_VERSION 3 /* 2: the setup carries the pace of play; 3: five a side, the goalie holds */
 #define WIRE_HEADER 8
 #define WIRE_MAX 512          /* no packet is longer */
 #define WIRE_MAX_TICKS 40     /* ticks of input in one INPUT packet */
@@ -39,6 +39,7 @@ typedef enum { ROLE_HOST, ROLE_GUEST } NetRole;
 typedef struct {
     GameSetup setup;
     uint8_t rivals;           /* the rival team's colours (looks only) */
+    uint8_t speed;            /* the pace both computers play at: GAME_SPEED_MIN..GAME_SPEED_MAX percent */
     uint8_t hostMask;         /* the slots the host's machine steers */
     uint8_t guestMask;        /* the slots the guest's machine steers */
 } WireSetup;
@@ -71,6 +72,9 @@ typedef struct {
 int Wire_Encode(const Packet *p, uint8_t *buf, int cap);
 /* False when buf is not a well-formed Pond Kings packet of this version. */
 bool Wire_Decode(const uint8_t *buf, int len, Packet *out);
+/* The header alone ('P' 'K', version, type, token: the same in every
+ * version), so a friend on another version can be told apart from noise. */
+bool Wire_Peek(const uint8_t *buf, int len, uint8_t *version, uint32_t *token);
 
 /* A setup a machine may play: every field in range, the two machines'
  * slots disjoint and each slot that plays on a team. */

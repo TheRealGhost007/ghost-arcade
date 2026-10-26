@@ -65,6 +65,7 @@ static void PutSetup(Out *o, const WireSetup *w) {
     PutU8(o, w->rivals);
     PutU8(o, w->hostMask);
     PutU8(o, w->guestMask);
+    PutU8(o, w->speed);
 }
 
 static void GetSetup(In *r, WireSetup *w) {
@@ -92,6 +93,7 @@ static void GetSetup(In *r, WireSetup *w) {
     w->rivals = (uint8_t)GetU8(r);
     w->hostMask = (uint8_t)GetU8(r);
     w->guestMask = (uint8_t)GetU8(r);
+    w->speed = (uint8_t)GetU8(r);
 }
 
 static bool LeanOk(const AiLean *l) {
@@ -110,6 +112,7 @@ bool Wire_SetupValid(const WireSetup *w) {
             if (s->build[t][k] >= BUILD_COUNT || s->trait[t][k] >= TRAIT_COUNT) return false;
     }
     if (w->rivals >= 8) return false;
+    if (w->speed < GAME_SPEED_MIN || w->speed > GAME_SPEED_MAX) return false;
     const uint8_t all = (1u << MAX_PLAYERS) - 1;
     if (w->hostMask == 0 || w->guestMask == 0 || (w->hostMask & w->guestMask) != 0) return false;
     if ((w->hostMask | w->guestMask) & ~all) return false;
@@ -192,6 +195,18 @@ int Wire_Encode(const Packet *p, uint8_t *buf, int cap) {
         default: return 0;
     }
     return o.bad ? 0 : o.len;
+}
+
+bool Wire_Peek(const uint8_t *buf, int len, uint8_t *version, uint32_t *token) {
+    if (!buf || len < WIRE_HEADER || len > WIRE_MAX || buf[0] != 'P' || buf[1] != 'K') return false;
+    In r = {buf, len, 2, false};
+    uint8_t v = (uint8_t)GetU8(&r);
+    GetU8(&r); /* the type */
+    uint32_t t = GetU32(&r);
+    if (r.bad) return false;
+    if (version) *version = v;
+    if (token) *token = t;
+    return true;
 }
 
 bool Wire_Decode(const uint8_t *buf, int len, Packet *out) {

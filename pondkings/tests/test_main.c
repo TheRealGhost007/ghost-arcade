@@ -58,7 +58,7 @@ static void ScenarioAt(Game *g, uint64_t seed, int venue) {
         g->sk[i].vel = V2_Make(0, 0);
     }
     /* park them in the corners, well away from the action */
-    for (int i = 0; i < SKATERS; i++) g->sk[i].pos = V2_Make(FX_INT(i % 2 ? 250 : -250), FX_INT(i < 3 ? -150 : 150));
+    for (int i = 0; i < SKATERS; i++) g->sk[i].pos = V2_Make(FX_INT(i % 2 ? 250 : -250), FX_INT(i < TEAM_SIZE ? -150 : 150) + FX_INT(i / 2 % 3 * 12));
 }
 
 static void Scenario(Game *g, uint64_t seed) { ScenarioAt(g, seed, VENUE_POND); }
@@ -236,10 +236,10 @@ static void test_net_back(void) {
     /* a slow puck trickling across the line still counts */
     g.puck.pos = V2_Make(-GOAL_X + FX_INT(30), FX_INT(5));
     g.puck.vel = V2_Make(FX_RATIO(-15, 10), 0);
-    g.puck.lastTouch = 4;
+    g.puck.lastTouch = TEAM_SIZE + 1;
     goal = false;
     for (int t = 0; t < 80 && !goal; t++) { Game_Step(&g, kNone); if (g.events & EV_GOAL) goal = true; }
-    CHECK(goal && g.score[1] == 1 && g.lastScorer == 4, "net: a trickler over the line is a goal (team 1 scores in the left net)");
+    CHECK(goal && g.score[1] == 1 && g.lastScorer == TEAM_SIZE + 1, "net: a trickler over the line is a goal (team 1 scores in the left net)");
 }
 
 static void test_snowbank(void) {
@@ -305,8 +305,8 @@ static void test_check(void) {
     static Game g;
     Scenario(&g, 9);
     /* team 1's carrier skating left; team 0's big skater charging into them */
-    Wake(&g, 3, V2_Make(0, 0), V2_Make(-FX_ONE, 0));
-    g.puck.carrier = 3; g.puck.lastTouch = 3;
+    Wake(&g, TEAM_SIZE, V2_Make(0, 0), V2_Make(-FX_ONE, 0));
+    g.puck.carrier = TEAM_SIZE; g.puck.lastTouch = TEAM_SIZE;
     Wake(&g, 2, V2_Make(FX_INT(-30), 0), V2_Make(FX_ONE, 0));
     g.sk[2].build = BUILD_BIG;
     g.sk[2].vel = V2_Make(FX_INT(3), 0);
@@ -318,7 +318,7 @@ static void test_check(void) {
         PadInput in[MAX_PLAYERS] = {{1, BTN_CHECK}, {0, 0}, {0, 0}, {0, 0}};
         Game_Step(&t, in);
         tries++;
-        if ((t.events & EV_CHECK) && t.puck.carrier == -1 && t.sk[3].stun > 0) knocked++;
+        if ((t.events & EV_CHECK) && t.puck.carrier == -1 && t.sk[TEAM_SIZE].stun > 0) knocked++;
     }
     CHECK(knocked > tries / 3 && knocked < tries, "check: a big skater's charge usually knocks the carrier off the puck, not always");
 
@@ -369,8 +369,8 @@ static void test_join_leave(void) {
     static Game g;
     Game_Init(&g, &s);
     CHECK(Game_JoinPlayer(&g, 1, 0) && g.slotSkater[1] >= 0 && Game_TeamOf(g.slotSkater[1]) == 0, "join: a second player drops in on the crew");
-    CHECK(Game_JoinPlayer(&g, 2, 0) && !Game_JoinPlayer(&g, 3, 0), "join: three players fill the crew, a fourth can't join it");
-    CHECK(Game_JoinPlayer(&g, 3, 1) && Game_TeamOf(g.slotSkater[3]) == 1, "join: but can join the other team");
+    CHECK(Game_JoinPlayer(&g, 2, 0) && Game_JoinPlayer(&g, 3, 0) && g.slotSkater[2] != g.slotSkater[3], "join: four players all fit on a crew of five, each on his own skater");
+    CHECK(Game_LeavePlayer(&g, 3) && Game_JoinPlayer(&g, 3, 1) && Game_TeamOf(g.slotSkater[3]) == 1, "join: and can join the other team instead");
     int had = g.slotSkater[1];
     CHECK(Game_LeavePlayer(&g, 1) && g.sk[had].player == -1 && g.slotSkater[1] == -1, "leave: the computer takes the skater back");
     CHECK(!Game_LeavePlayer(&g, 1), "leave: twice is refused");
@@ -378,6 +378,130 @@ static void test_join_leave(void) {
 
 
 /* ------------------------------------------------------------ the rinks */
+
+/* ----------------------------------------------------------- five a side */
+
+/* How team t's four support skaters stand while team `with` has the puck
+ * past centre: how many of the sampled ticks had at least `least` of them
+ * in half `half` (+1 the right end, -1 the left). */
+static int Formed(Game *g, int t, int with, int least, int half, int settle, int ticks, int *samples) {
+    int ok = 0, run = 0;
+    *samples = 0;
+    for (int k = 0; k < ticks && g->phase != PH_OVER; k++) {
+        Game_Step(g, kNone);
+        int c = g->puck.carrier;
+        bool carrying = g->phase == PH_PLAY && c >= 0 && Game_TeamOf(c) == with && Fx_Mul(g->puck.pos.x, FX_INT(with == 0 ? 1 : -1)) > FX_INT(40);
+        run = carrying ? run + 1 : 0;
+        if (run < settle) continue; /* give the formation time to get there */
+        int in = 0;
+        for (int i = t * TEAM_SIZE; i < (t + 1) * TEAM_SIZE; i++) {
+            if (i == c) continue;
+            if (Fx_Mul(g->sk[i].pos.x, FX_INT(half)) > 0) in++;
+        }
+        (*samples)++;
+        if (in >= least) ok++;
+    }
+    return ok;
+}
+
+static void test_five_a_side(void) {
+    CHECK(TEAM_SIZE == 5 && SKATERS == 10, "five a side: ten skaters on the ice");
+    CHECK(Game_RosterBuild(0) == BUILD_QUICK && Game_RosterBuild(1) == BUILD_BALANCED && Game_RosterBuild(2) == BUILD_BIG && Game_RosterBuild(3) == BUILD_QUICK &&
+              Game_RosterBuild(4) == BUILD_BIG && Game_RosterBuild(5) == BUILD_BALANCED && Game_RosterWords(4)[0] && !Game_RosterWords(9)[0],
+          "five a side: the roster runs quick, balanced, big, quick, big");
+    GameSetup s;
+    Setup(&s, 51, 1, 0);
+    static Game g;
+    Game_Init(&g, &s);
+    bool ownHalf = true, apart = true;
+    for (int i = 0; i < SKATERS; i++) {
+        if (Fx_Mul(g.sk[i].pos.x, FX_INT(Game_TeamOf(i) == 0 ? 1 : -1)) >= 0) ownHalf = false;
+        for (int j = 0; j < i; j++) if (V2_Within(g.sk[i].pos, g.sk[j].pos, FX_INT(30))) apart = false;
+    }
+    CHECK(ownHalf && apart && g.centre[0] == 0 && g.sk[g.centre[0]].player == 0 && Fx_Abs(g.sk[g.centre[1]].pos.y) == 0,
+          "faceoff: five a side line up in their own halves, apart, the player's skater at the dot");
+    for (int i = 0; i < SKATERS; i++) CHECK(g.sk[i].build == Game_RosterBuild(i % TEAM_SIZE), "faceoff: each kid has the build of his place on the roster");
+
+    /* the computer's team attacks and defends in formation */
+    Setup(&s, 52, 0, 0);
+    s.venue = VENUE_RINK;
+    s.periodSeconds = 180;
+    s.teamLevel[0] = s.teamLevel[1] = DIFF_NORMAL;
+    Game_Init(&g, &s);
+    int samples = 0;
+    int attack = Formed(&g, 0, 0, 3, +1, 60, 180 * 60, &samples); /* a second to skate up from their own end */
+    printf("  formation: attacking, %d of %d sampled ticks had three or more supports in the other end\n", attack, samples);
+    CHECK(samples > 30 && attack * 10 >= samples * 8, "formation: with the puck past centre, the supports are in the other team's end");
+    Game_Init(&g, &s);
+    int defend = Formed(&g, 0, 1, 3, -1, 30, 180 * 60, &samples);
+    printf("  formation: defending, %d of %d sampled ticks had three or more supports back in their own end\n", defend, samples);
+    CHECK(samples > 30 && defend * 10 >= samples * 9, "formation: with the other team carrying in their end, the supports are back");
+
+    /* on the pond, with no goalie, one kid stays home in the mouth */
+    Setup(&s, 53, 0, 0);
+    s.venue = VENUE_POND;
+    s.periodSeconds = 180;
+    Game_Init(&g, &s);
+    int theirs = 0, home = 0;
+    for (int t = 0; t < 180 * 60 && g.phase != PH_OVER; t++) {
+        Game_Step(&g, kNone);
+        int c = g.puck.carrier;
+        if (g.phase != PH_PLAY || c < 0 || Game_TeamOf(c) != 1 || g.puck.pos.x > -FX_INT(60)) continue;
+        theirs++;
+        V2 mouth = V2_Make(Game_GoalLineX(&g, 0), 0);
+        for (int i = 0; i < TEAM_SIZE; i++) if (V2_Within(g.sk[i].pos, mouth, FX_INT(70))) { home++; break; }
+    }
+    printf("  pond guard: %d of %d ticks with the other team in the crew's end had a kid in the mouth\n", home, theirs);
+    CHECK(theirs > 200 && home * 10 >= theirs * 9, "pond: with no goalie, a kid stays home in the mouth while the other team attacks");
+
+    /* a player's teammate who receives the puck becomes his skater */
+    Setup(&s, 54, 1, 0);
+    s.venue = VENUE_RINK;
+    Game_Init(&g, &s);
+    bool switched = false;
+    int had = g.slotSkater[0];
+    for (int t = 0; t < 60 * 60 && !switched; t++) {
+        Game_Step(&g, kNone);
+        if (g.puck.carrier >= 0 && Game_TeamOf(g.puck.carrier) == 0 && g.puck.carrier != had && g.slotSkater[0] == g.puck.carrier && (g.events & EV_SWITCH)) switched = true;
+    }
+    CHECK(switched, "switch: when a teammate takes the puck he becomes the player's skater");
+
+    /* the goalie holds: the player asks for it with Pass and gets it, or sends it up the ice with Shoot */
+    for (int way = 0; way < 2; way++) {
+        ScenarioAt(&g, 55 + way, VENUE_RINK);
+        for (int t = 0; t < 30; t++) Game_Step(&g, kNone);
+        for (int i = 0; i < SKATERS; i++) g.sk[i].stun = 0;
+        g.sk[1].player = 0; g.slotSkater[0] = 1; g.setup.slotTeam[0] = 0;
+        g.sk[1].pos = V2_Make(FX_INT(-150), FX_INT(-60));
+        g.sk[3].pos = V2_Make(FX_INT(200), FX_INT(40)); /* the furthest up the ice */
+        for (int i = TEAM_SIZE; i < SKATERS; i++) g.sk[i].pos = V2_Make(FX_INT(300), FX_INT(-150 + 60 * (i - TEAM_SIZE))); /* the other team out of every lane */
+        g.puck.pos = V2_Add(g.gk[0].pos, V2_Make(FX_INT(40), 0));
+        g.puck.vel = V2_Make(FX_INT(-2), 0);
+        g.puck.lastTouch = TEAM_SIZE;
+        for (int t = 0; t < 40 && g.puck.heldBy != 0; t++) Game_Step(&g, kNone);
+        CHECK(g.puck.heldBy == 0 && g.gk[0].outAt == GOALIE_HOLD_MAX, "hold: the crew's goalie has it, and waits on the player for up to five seconds");
+        Steps(&g, 20);
+        CHECK(g.puck.heldBy == 0 && g.phase == PH_PLAY, "hold: play goes on round him meanwhile");
+        PadInput ask[MAX_PLAYERS] = {{0, (uint8_t)(way == 0 ? BTN_PASS : BTN_SHOOT)}, {0, 0}, {0, 0}, {0, 0}};
+        Game_Step(&g, ask);
+        if (way == 0) CHECK((g.events & EV_PASS) && g.puck.heldBy < 0 && g.puck.passTo == 1 && g.puck.lastTouch < 0, "hold: Pass, and the goalie plays it to the player's skater");
+        else CHECK((g.events & EV_PASS) && g.puck.heldBy < 0 && g.puck.passTo == 3, "hold: Shoot, and the goalie sends it up the ice to the furthest teammate");
+    }
+    /* the hold is part of the fingerprint */
+    uint64_t before = Game_Hash(&g);
+    g.gk[0].outAt = 77;
+    CHECK(Game_Hash(&g) != before, "hold: the goalie's count is in the fingerprint");
+
+    /* keep-away still sets three of the town's kids on you */
+    GameSetup d;
+    Game_DefaultSetup(&d, 9);
+    d.mode = MODE_DRILL;
+    d.drill = DRILL_KEEPAWAY;
+    Game_Init(&g, &d);
+    int hunters = 0;
+    for (int i = TEAM_SIZE; i < SKATERS; i++) hunters += !g.sk[i].benched;
+    CHECK(hunters == 3 && !g.sk[0].benched && g.sk[1].benched, "keep-away: three hunters, the other kids sit out");
+}
 
 static void test_rink_and_goalies(void) {
     static Game g;
@@ -410,16 +534,26 @@ static void test_rink_and_goalies(void) {
     for (int t = 0; t < 80; t++) { Game_Step(&g, kNone); if (g.events & EV_SAVE) saved = true; if (g.events & EV_GOAL) goal = true; }
     CHECK(saved && !goal && g.gk[1].saves >= 1, "goalie: a shot straight at him is saved");
 
-    /* a slow puck at the goalie is held: whistle, then a faceoff */
+    /* a slow puck at the goalie is held: no whistle, he plays it out to a teammate himself */
     ScenarioAt(&g, 23, VENUE_RINK);
     for (int t = 0; t < 30; t++) Game_Step(&g, kNone);
+    for (int i = TEAM_SIZE; i < SKATERS; i++) g.sk[i].stun = 0; /* his team skating, so there's someone to pass to */
     g.puck.pos = V2_Add(g.gk[1].pos, V2_Make(FX_INT(-40), 0));
     g.puck.vel = V2_Make(FX_INT(2), 0);
-    bool froze = false;
-    for (int t = 0; t < 40 && !froze; t++) { Game_Step(&g, kNone); if (g.events & EV_FREEZE) froze = true; }
-    CHECK(froze && g.phase == PH_STOPPAGE && g.puck.heldBy == 1, "goalie: a slow puck is held, play stops");
-    for (int t = 0; t < 80 && g.phase == PH_STOPPAGE; t++) Game_Step(&g, kNone);
-    CHECK(g.phase == PH_FACEOFF, "goalie: then a faceoff");
+    g.puck.lastTouch = 0; /* the other team's puck: stopping it is a save */
+    bool held = false, whistle = false;
+    for (int t = 0; t < 40 && !held; t++) { Game_Step(&g, kNone); if (g.events & EV_FREEZE) whistle = true; if (g.puck.heldBy == 1) held = true; }
+    CHECK(held && !whistle && g.phase == PH_PLAY && g.gk[1].hold > 0 && g.gk[1].saves == 1, "goalie: a slow puck is held, no whistle, a save counted");
+    int heldFor = 0;
+    bool passed = false, stopped = false;
+    for (int t = 0; t < 400 && !passed; t++) {
+        Game_Step(&g, kNone);
+        if (g.puck.heldBy == 1) heldFor++;
+        if (g.phase == PH_STOPPAGE) stopped = true;
+        if ((g.events & EV_PASS) && g.puck.lastTouch < 0 && g.puck.passTo >= 0) passed = true;
+    }
+    CHECK(passed && !stopped && heldFor <= GOALIE_HOLD_MAX && Game_TeamOf(g.puck.passTo) == 1 && g.gk[1].hold == 0 && g.puck.heldBy < 0,
+          "goalie: the computer's goalie plays a held puck out to his team, within five seconds, with no faceoff");
 }
 
 static void test_slapshot(void) {
@@ -693,6 +827,9 @@ static void test_computer_games(void) {
 #include "test_journey.c"
 #include "test_net.c"
 #include "test_crews.c"
+#include "test_solo.c"
+#include "test_modes.c"
+#include "test_records.c"
 
 int main(void) {
     test_fixed();
@@ -708,6 +845,7 @@ int main(void) {
     test_join_leave();
     test_periods();
     test_computer_games();
+    test_five_a_side();
     test_rink_and_goalies();
     test_slapshot();
     test_traits();
@@ -721,11 +859,15 @@ int main(void) {
     test_wire_packets();
     test_session_online();
     test_session_ticks_once();
+    test_session_late_events();
     test_crews_text();
     test_crews_style();
     test_crews_files();
     test_net_plumbing();
     test_netmsg();
+    test_solo();
+    test_modes();
+    test_records();
     printf("%d checks, %d failures\n", gChecks, gFailures);
     return gFailures == 0 ? 0 : 1;
 }

@@ -54,6 +54,11 @@ typedef struct {
     bool desync;
     uint32_t desyncTick;
     uint32_t rollbacks, resimTicks; /* how much correcting went on */
+    /* what each tick has shown (onTick or onLate): its events and skater flags */
+    uint32_t shownEvents[SESSION_RING];
+    uint8_t shownFlags[SESSION_RING][SKATERS];
+    void (*onLate)(const Game *g, void *ctx);
+    void *lateCtx;
 } Session;
 
 void Session_Init(Session *s, const GameSetup *setup, uint8_t localMask, uint8_t remoteMask);
@@ -66,8 +71,13 @@ bool Session_CanStep(const Session *s);
  * twice. */
 void Session_Step(Session *s, const PadInput local[MAX_PLAYERS], void (*onTick)(const Game *g, void *ctx), void *ctx);
 /* Puts a wrong guess right now, without stepping a new tick (so the screen
- * shows the truth as soon as it is known). */
+ * shows the truth as soon as it is known). A tick stepped again can turn up
+ * something its first stepping didn't have (mostly the other player's shot
+ * or hit: their presses came late); that goes to onLate, once. */
 void Session_Catchup(Session *s);
+/* Who hears about those (may be NULL): a copy of the game as it was after
+ * that tick, its events and skater flags holding only what's new. */
+void Session_OnLate(Session *s, void (*onLate)(const Game *g, void *ctx), void *ctx);
 /* The other machine's presses, its acks and its fingerprint. Anything
  * outside what it may send (slots it doesn't steer, ticks far ahead) is
  * ignored. */

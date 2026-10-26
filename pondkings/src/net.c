@@ -68,6 +68,7 @@ int Net_Recv(int fd, NetAddr *from, void *buf, int cap) {
             if (errno == EINTR) continue;
             return 0; /* EAGAIN: nothing waiting; anything else (an ICMP "unreachable"): skip it */
         }
+        if (n == 0) continue; /* an empty datagram: nothing in it, and 0 means "nothing waiting" */
         if (sa.sin_family != AF_INET) continue;
         if (from) {
             from->ip = ntohl(sa.sin_addr.s_addr);

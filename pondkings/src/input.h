@@ -30,6 +30,9 @@ const char *Input_KeyLabel(int key);
 bool Input_KeyReserved(int key);
 /* The key pressed this frame (for rebinding), or 0. */
 int Input_KeyPressedNow(void);
+/* Enter (or the keypad's) pressed this frame, but not as Alt+Enter, which
+ * switches fullscreen. */
+bool Input_EnterHit(void);
 
 typedef struct {
     bool up, down, left, right; /* with key repeat, and the stick as a d-pad */
@@ -49,6 +52,9 @@ int Input_MenuDevice(void);
 bool Input_HeldLeave(int dev);
 
 const char *Input_DeviceName(int dev);
+/* The extra keys a player alone at the keyboard also has for a button
+ * ("Z or J"), less any a binding has taken ("-" when none is left). */
+const char *Input_AloneExtras(int btn);
 /* The key or button for an action on a device, for prompts: "SPACE", "A". */
 const char *Input_ButtonName(int dev, int btn, bool keyboardAlone);
 bool Input_IsPad(int dev);
