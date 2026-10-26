@@ -243,6 +243,17 @@ static void test_blockfall_times(void) {
     Boards_ModeWordsFor("coilrush", "sprint", NULL, w, sizeof(w));
     ok &= strcmp(w, "Sprint") == 0;
     CHECK(ok, "times: board names Sprint 40 and Sprint (old), only for Blockfall");
+    Boards_ModeWordsFor("pondkings", "drill-cans", NULL, w, sizeof(w));
+    ok = strcmp(w, "Tin cans") == 0;
+    Boards_ModeWordsFor("pondkings", "ladder", NULL, w, sizeof(w));
+    ok &= strcmp(w, "King of the pond") == 0;
+    Boards_ModeWordsFor("pondkings", "in-goal", NULL, w, sizeof(w));
+    ok &= strcmp(w, "In goal") == 0;
+    Boards_ModeWordsFor("pondkings", "journey", NULL, w, sizeof(w));
+    ok &= strcmp(w, "Journey") == 0;
+    Boards_ModeWordsFor("blockfall", "ladder", NULL, w, sizeof(w));
+    ok &= strcmp(w, "Ladder") == 0;
+    CHECK(ok, "board names: Pond Kings' drills and modes by their names, only for Pond Kings");
     /* Blockfall 3.2.0: the classic Marathon's fresh board and its old-rules one. */
     Boards_ModeWordsFor("blockfall", "marathon-10x20", NULL, w, sizeof(w));
     ok = strcmp(w, "Marathon") == 0;

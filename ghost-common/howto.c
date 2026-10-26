@@ -37,7 +37,7 @@ static const HowTo kHowTos[] = {
      {{"Z..M / Q..P", "Enter notes (F4 keeps them in key)"}, {"F10", "Play along"}, {"Space", "Play / stop"}, {"Shift+Space", "Loop this pattern"}, {"Ctrl+S", "Save"}, {"Ctrl+G", "Give it to a game"}, {"Ctrl+F", "Fill this track"}, {"Ctrl+Z", "Undo"}, {NULL, NULL}},
      "Games bring the lead and drums in as the action heats up, so keep the bass and arp tracks able to stand alone."},
     {"pondkings", "Pond Kings",
-     "Pond hockey, three on three: outscore the other team before time runs out. Take your crew from the frozen pond to the town rink and the arena in the Journey, or play friends on the couch or online.",
+     "Pond hockey, five a side: outscore the other team. Take your crew from the pond to the arena in the Journey, play a winter season or King of the pond, practise skills drills, or play friends on the couch or online.",
      {{"WASD or arrows", "Skate (or a pad's stick)"}, {"Space, Z or pad X", "Shoot (hold on a rink for a slapshot)"}, {"Shift, X or pad A", "Pass"}, {"E, C or pad B", "Check"}, {"A on a free pad", "Join the game"}, {"Esc / Start", "Pause"}, {NULL, NULL}},
      "Pass, then shoot as the puck arrives: a one-timer is the hardest shot there is. Go for the faceoff puck the moment it drops, not before."},
 };

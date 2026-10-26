@@ -24,7 +24,7 @@ bool Migrate_NewGames(LauncherIni *ini, Manifest *m, bool catalogLoaded) {
     bool added = false;
     if (!present) {
         added = Manifest_AddGame(m, "Pond Kings", "~/.local/bin/pondkings", "~/.local/share/pondkings/assets/icons/pondkings.png",
-                                 "Pond hockey with your friends, three on three", "~/Work/ghost-arcade/pondkings");
+                                 "Pond hockey with your friends, five a side", "~/Work/ghost-arcade/pondkings");
         if (!added) return false; /* a full catalog: try again next start */
         if (!Manifest_Save(m)) return added;
     }

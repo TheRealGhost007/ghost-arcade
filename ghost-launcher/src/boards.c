@@ -168,5 +168,19 @@ void Boards_ModeWordsFor(const char *slug, const char *mode, const char *today, 
             return;
         }
     }
+    if (slug && mode && strcmp(slug, "pondkings") == 0) {
+        /* Pond Kings 1.1: the skills drills and the single-player modes */
+        static const char *const kNames[][2] = {
+            {"drill-cans", "Tin cans"}, {"drill-slalom", "Boot slalom"}, {"drill-keepaway", "Keep-away"},
+            {"drill-onetimer", "One-timers"}, {"drill-faceoff", "Faceoffs"}, {"season", "Winter season"},
+            {"ladder", "King of the pond"}, {"in-goal", "In goal"},
+        };
+        for (size_t i = 0; i < sizeof(kNames) / sizeof(kNames[0]); i++) {
+            if (strcmp(mode, kNames[i][0]) == 0) {
+                snprintf(out, size, "%s", kNames[i][1]);
+                return;
+            }
+        }
+    }
     Boards_ModeWords(mode, today, out, size);
 }

@@ -361,7 +361,9 @@ begin
 end;
 $$;
 
--- What a crew may say: 1;name,build,move;name,build,move;name,build,move;shoot,pass,check,side
+-- What a crew may say: 1; then five kids as name,build,move; then shoot,pass,check,side
+-- (1;name,build,move;name,build,move;name,build,move;name,build,move;name,build,move;shoot,pass,check,side).
+-- Five names of 15 come to 119 characters at most, so 200 leaves room.
 create or replace function private.pk_crew_ok(p text)
 returns boolean
 language sql
@@ -369,7 +371,7 @@ immutable
 set search_path = ''
 as $$
     select p is not null and char_length(p) <= 200 and p ~ '^[ -~]+$'
-       and p ~ '^1(;[^,;|=]{1,15},[0-2],[0-6]){3};-?[0-9]{1,3},-?[0-9]{1,3},-?[0-9]{1,3},-?[01]$';
+       and p ~ '^1(;[^,;|=]{1,15},[0-2],[0-6]){5};-?[0-9]{1,3},-?[0-9]{1,3},-?[0-9]{1,3},-?[01]$';
 $$;
 
 create table if not exists private.pk_rooms (

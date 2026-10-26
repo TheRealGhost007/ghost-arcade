@@ -10,6 +10,12 @@
  * coordinates. Use Win_BeginFrame / Win_EndFrame where a game would call
  * BeginDrawing / EndDrawing. */
 void Win_Init(int logicalW, int logicalH); /* after InitWindow */
+/* The same, drawing factor times finer than the logical size: the game
+ * still draws in logical coordinates, but circles, lines and edges come out
+ * at the finer resolution (Pond Kings' people). Scissor rectangles are in
+ * the off-screen texture's pixels, so a game multiplies them by the factor. */
+void Win_InitSupersampled(int logicalW, int logicalH, int factor);
+int Win_Supersample(void);                 /* the factor: 1 unless supersampled */
 void Win_Shutdown(void);                   /* before CloseWindow */
 void Win_Update(void);                     /* once per frame, top of the loop */
 void Win_BeginFrame(void);

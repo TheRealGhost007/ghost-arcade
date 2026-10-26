@@ -1,7 +1,9 @@
 #define _POSIX_C_SOURCE 200809L
 #include "safefile.h"
+#include <errno.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #define SAFEFILE_SLOTS 4
@@ -39,4 +41,17 @@ bool SafeFile_Close(FILE *f) {
     if (ok && rename(tmp, path) != 0) ok = false;
     if (!ok) remove(tmp);
     return ok;
+}
+
+bool SafeFile_MakeDirs(const char *dir) {
+    char p[SAFEFILE_PATH];
+    if (!dir || !dir[0] || strlen(dir) >= sizeof(p)) return false;
+    snprintf(p, sizeof(p), "%s", dir);
+    for (char *c = p + 1; *c; c++) {
+        if (*c != '/') continue;
+        *c = '\0';
+        mkdir(p, 0755); /* already there is fine; anything else shows up below */
+        *c = '/';
+    }
+    return mkdir(p, 0755) == 0 || errno == EEXIST;
 }

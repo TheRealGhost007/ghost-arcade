@@ -82,10 +82,14 @@ keeps:
   player is told, before their first online game, that the two computers see each
   other's internet address and that the server keeps both for up to 15 minutes.
 - **Rival crews.** One crew per install, owned by the SHA-256 of a secret kept in
-  the player's data folder (mode 600). The crew is three names from the game's own
-  rosters, builds, signature moves and four numbers for play style, in a strict
-  format checked by a regular expression on the server: nothing free-form can be
-  stored. "Stop sharing" deletes it.
+  the player's data folder (mode 600, written whole or not at all). The crew is a
+  crew name, five kids' names, builds, signature moves and four numbers for play
+  style, in a strict format checked by a regular expression on the server. The
+  names are short free text: since 1.1 players name the crew and the kids in the
+  locker room, and anyone holding the public key can store any printable ASCII
+  within the limits (23 characters for the crew, 15 for a kid). So a shared crew
+  can carry a rude name to the friends who add its code; nothing else sees it.
+  "Stop sharing" deletes it.
 - **The game itself** goes straight between the two computers over UDP, or through
   the project's Realtime broadcast channel named after the room's random relay key
   when routers block that. Only button presses, tick numbers and state fingerprints

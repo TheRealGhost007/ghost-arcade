@@ -2,20 +2,27 @@
 #include <math.h>
 #include <stddef.h>
 #include "raylib.h"
+#include "rlgl.h"
 #include "prefs.h"
 
 static RenderTexture2D sRT;
 static bool sReady = false;
 static int sW, sH;
+static int sF = 1; /* the off-screen texture is sF times the logical size */
 static float sScale = 1.0f, sOffX = 0.0f, sOffY = 0.0f;
 static bool sSmooth = false;
 static void (*sOverlay)(void) = NULL;
 static bool sApplied = false; /* the fullscreen state we last asked the window for */
 
-void Win_Init(int logicalW, int logicalH) {
+void Win_Init(int logicalW, int logicalH) { Win_InitSupersampled(logicalW, logicalH, 1); }
+
+int Win_Supersample(void) { return sF; }
+
+void Win_InitSupersampled(int logicalW, int logicalH, int factor) {
     sW = logicalW;
     sH = logicalH;
-    sRT = LoadRenderTexture(sW, sH);
+    sF = factor < 1 ? 1 : factor > 4 ? 4 : factor;
+    sRT = LoadRenderTexture(sW * sF, sH * sF);
     sReady = sRT.id != 0;
     if (sReady) SetTextureFilter(sRT.texture, TEXTURE_FILTER_POINT);
     sApplied = Prefs_Get()->fullscreen;
@@ -50,24 +57,30 @@ void Win_Update(void) {
 
     int sw = GetScreenWidth(), sh = GetScreenHeight();
     if (sw < 1 || sh < 1 || !sReady) return;
-    float s = fminf((float)sw / (float)sW, (float)sh / (float)sH);
+    float s = fminf((float)sw / (float)(sW * sF), (float)sh / (float)(sH * sF));
     float whole = floorf(s);
     bool smooth = true;
     if (whole >= 1.0f && whole / s >= 0.8f) { s = whole; smooth = false; } /* crisp pixels when little is wasted */
     sScale = s;
-    sOffX = ((float)sw - (float)sW * s) * 0.5f;
-    sOffY = ((float)sh - (float)sH * s) * 0.5f;
+    sOffX = ((float)sw - (float)(sW * sF) * s) * 0.5f;
+    sOffY = ((float)sh - (float)(sH * sF) * s) * 0.5f;
     if (smooth != sSmooth) {
         sSmooth = smooth;
         SetTextureFilter(sRT.texture, smooth ? TEXTURE_FILTER_BILINEAR : TEXTURE_FILTER_POINT);
     }
     SetMouseOffset((int)-sOffX, (int)-sOffY);
-    SetMouseScale(1.0f / s, 1.0f / s);
+    SetMouseScale(1.0f / (s * (float)sF), 1.0f / (s * (float)sF));
 }
 
 void Win_BeginFrame(void) {
     BeginDrawing();
-    if (sReady) BeginTextureMode(sRT);
+    if (sReady) {
+        BeginTextureMode(sRT);
+        if (sF != 1) { /* the game draws in logical coordinates; the texture is finer */
+            rlPushMatrix();
+            rlScalef((float)sF, (float)sF, 1.0f);
+        }
+    }
 }
 
 static unsigned long sFrames = 0;
@@ -77,10 +90,11 @@ void Win_EndFrame(void) {
     sFrames++;
     if (sReady) {
         if (sOverlay) sOverlay();
+        if (sF != 1) rlPopMatrix();
         EndTextureMode();
         ClearBackground(BLACK);
-        Rectangle src = {0.0f, 0.0f, (float)sW, -(float)sH};
-        Rectangle dst = {roundf(sOffX), roundf(sOffY), (float)sW * sScale, (float)sH * sScale};
+        Rectangle src = {0.0f, 0.0f, (float)(sW * sF), -(float)(sH * sF)};
+        Rectangle dst = {roundf(sOffX), roundf(sOffY), (float)(sW * sF) * sScale, (float)(sH * sF) * sScale};
         DrawTexturePro(sRT.texture, src, dst, (Vector2){0, 0}, 0.0f, WHITE);
     }
     EndDrawing();

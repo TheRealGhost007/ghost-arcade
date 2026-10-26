@@ -17,7 +17,7 @@ classic idea: original code, art, sound and music, and no borrowed names or asse
 Coilrush, Ghostmaze, Lanehop, Gemdive and Girderclimb left the arcade in October 2026. They are
 still in the git history, and updating removes their programs but keeps their saves and scores.
 
-**Pond Kings** is a game of its own beside the arcade's six: hockey, three on three, from
+**Pond Kings** is a game of its own beside the arcade's six: hockey, five a side, from
 the frozen pond to the town rink and the big arena. Kids in toques, snowbanks that swallow
 the puck, goalies and slapshots on the rinks, a Journey where you sign the players you
 beat, a daily pond, a shootout, up to four players on one screen, and online games with a
