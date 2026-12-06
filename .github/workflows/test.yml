@@ -4,6 +4,11 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    # A weekly run catches tests that depend on the calendar (daily boards
+    # are pruned after 14 days).
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
 
 permissions:
   contents: read
