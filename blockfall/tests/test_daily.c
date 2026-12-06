@@ -13,10 +13,12 @@
  * it, a gap ends it, the best streak); the panel's spec, the music, the
  * sounds and the HUD on a daily; the results card and its Daily button;
  * the pause menu's words; the menu item's line and the play tag. */
+#define _POSIX_C_SOURCE 200809L /* localtime_r */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include "check.h"
 #include "daily.h"
 #include "ghostlink.h"
@@ -57,6 +59,20 @@ static void RemoveData(const char *rel) {
     char path[700];
     snprintf(path, sizeof(path), "%s/%s", getenv("XDG_DATA_HOME"), rel);
     remove(path);
+}
+
+/* Today's date as YYYYMMDD, on the same clock PruneOldDailies uses
+ * (localtime of time(NULL)), so a submitted daily board stays inside
+ * the 14-day window on any calendar day. */
+static int TodayDate(void) {
+    time_t now = time(NULL);
+    struct tm t;
+    if (localtime_r(&now, &t) == NULL) return 19700101;
+    return (t.tm_year + 1900) * 10000 + (t.tm_mon + 1) * 100 + t.tm_mday;
+}
+
+static void DateString(int date, char *out, size_t size) {
+    snprintf(out, size, "%04d-%02d-%02d", date / 10000, (date / 100) % 100, date % 100);
 }
 
 /* ------------------------------------------------------------------ days */
@@ -309,15 +325,20 @@ static void test_records(void) {
     CHECK(!r.counts, "daily record: no points, nothing recorded");
     CHECK(!Record_ParseKey("daily-20261020", NULL, NULL, NULL, NULL), "daily record: the day's board is not a board the Scores browser lists");
 
-    /* On the files: the daily board takes the run, the normal boards do not. */
+    /* On the files: the daily board takes the run, the normal boards do not.
+     * The board key is daily-YYYYMMDD, and GhostLink prunes those older than
+     * 14 days, so this uses a date relative to today rather than a fixed one. */
     RemoveData("ghost-launcher/scores/blockfall.txt");
     RemoveData("blockfall/scores.txt");
-    Game d = Daily(DateWith(TWIST_POWER, 20261020));
+    int day = DateWith(TWIST_POWER, TodayDate());
+    char dayStr[12];
+    DateString(day, dayStr, sizeof(dayStr));
+    Game d = Daily(day);
     d.piecesLocked = 5;
     d.score = 4200;
     r = Record_Classify(&d, false);
     bool shared = false;
-    int rank = Record_Submit(&r, "TRG", "2026-10-20", &shared);
+    int rank = Record_Submit(&r, "TRG", dayStr, &shared);
     CHECK(rank == 1 && shared, "daily record: the run goes on the shared table");
     CHECK(Record_LoadBestKey(r.key) == 4200, "daily record: the day's board's best");
     int yourRank = 0;
@@ -336,13 +357,13 @@ static void test_records(void) {
     /* A second, better run the same day: the best moves, the old row stays. */
     d.score = 5100;
     r = Record_Classify(&d, false);
-    Record_Submit(&r, "TRG", "2026-10-20", &shared);
+    Record_Submit(&r, "TRG", dayStr, &shared);
     CHECK(Record_LoadBestKey(r.key) == 5100 && Record_LoadBoard(r.key, false, rows, GHOSTLINK_TOP_N) == 2, "daily record: the best counts, every run has its row");
     CHECK(Record_LoadBestKey("") == 0 && Record_LoadBestKey(NULL) == 0 && Record_LoadYourBestKey(NULL, "TRG", NULL) == 0, "daily record: no key, no best");
     /* The lifetime stats fold a daily into its mode (it is a real run). */
     LifeStats life;
     Stats_Clear(&life);
-    CHECK(Stats_Fold(&life, &d, false, "2026-10-20") && life.mode[MODE_POWER].runs == 1, "daily record: the stats count it as a Power run");
+    CHECK(Stats_Fold(&life, &d, false, dayStr) && life.mode[MODE_POWER].runs == 1, "daily record: the stats count it as a Power run");
     RemoveData("ghost-launcher/scores/blockfall.txt");
 }
 
